@@ -1,0 +1,35 @@
+-- Machine-local overrides template.
+-- Copy to `lua/config/local.lua` (gitignored) on machines that need custom paths or slim profiles.
+
+return {
+  -- Turn off heavy JVM/HDL stacks on lightweight remote servers so Mason does not download them:
+  -- langs = {
+  --   cpp = true,
+  --   verilog = false,
+  --   scala = false,
+  --   java = false,
+  -- },
+
+  -- Override tool paths when not installed in standard locations:
+  -- paths = {
+  --   jdk17 = "/path/to/jdk-17",
+  --   jdk21 = "/path/to/jdk-21",
+  --   extra_cc_drivers = { "/opt/riscv/bin/*gcc*", "/opt/riscv/bin/*g++*" },
+  --   workspace_base = vim.fn.expand("~/Workspaces/.cinder"),
+  -- },
+
+  -- Visual & icon preferences for this machine:
+  -- ui = {
+  --   colorscheme = "monokai_pro", -- "monokai_pro" | "everforest" | "gruvbox" | "nord" | "blue"
+  --   icons = {
+  --     pack = "seti",             -- "nerd" | "seti" | "nonicons" | "codicons" | "ascii"
+  --     palette = "ristretto",     -- "ristretto" | "classic" | "everforest" | "gruvbox" | "nord" | "auto"
+  --     fallback = "nerd",
+  --   },
+  -- },
+
+  -- Optional GitHub mirror for machines behind restricted networks:
+  -- net = {
+  --   github_url_format = "https://ghfast.top/https://github.com/%s.git",
+  -- },
+}
