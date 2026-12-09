@@ -109,15 +109,36 @@ do
     module.exports = {
       name: 'nonicons',
       codepoints: {
-        'file': 0xf101,
-        'file-directory': 0xf102,
-        'lua': 0xf120,
+        'file-16': 61784,
+        'file-directory-16': 61791,
+        'lua-16': 61860,
+        'c-plusplus-16': 61737,
       },
     }
   ]]
   local compiled_js, err_js = compiler.compile(nonicons, mock_fantasticon)
-  assert_eq(err_js, nil, "parses .fantasticonrc.js codepoints fallback")
-  assert_eq(vim.fn.char2nr(compiled_js.opts.filetype.lua.glyph), 0x100220, "remaps JS hex literal 0xf120 -> 100220")
+  assert_eq(err_js, nil, "parses .fantasticonrc.js `-16` suffixed decimal codepoints")
+  assert_eq(vim.fn.char2nr(compiled_js.opts.filetype.lua.glyph), 0x100200 + (61860 - 0xF100), "strips -16 suffix for lua-16")
+  assert_true(
+    compiled_js.opts.filetype.lua.glyph ~= compiled_js.opts.default.file.glyph,
+    "nonicons lua glyph is distinct from default file glyph"
+  )
+
+  local mock_codicons = vim.json.encode({
+    ["60000"] = { "add", "plus" },
+    ["60027"] = { "file" },
+    ["60035"] = { "folder" },
+    ["60046"] = { "symbol-method" },
+    ["60212"] = { "chip" },
+  })
+  local compiled_cod, err_cod = compiler.compile(codicons, mock_codicons)
+  assert_eq(err_cod, nil, "parses codicons inverted `{ '60000': ['name'] }` schema")
+  assert_eq(vim.fn.char2nr(compiled_cod.opts.filetype.lua.glyph), 0x100400 + (60046 - 0xEA60), "maps codicons symbol-method")
+  assert_eq(vim.fn.char2nr(compiled_cod.opts.extension.sv.glyph), 0x100400 + (60212 - 0xEA60), "maps codicons chip for .sv")
+  assert_true(
+    compiled_cod.opts.filetype.lua.glyph ~= compiled_cod.opts.default.file.glyph,
+    "codicons lua glyph is distinct from default file glyph"
+  )
 end
 
 -- 4. Palette highlights & fallback when uncached

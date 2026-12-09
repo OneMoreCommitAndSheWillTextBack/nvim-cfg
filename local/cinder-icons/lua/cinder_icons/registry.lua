@@ -67,7 +67,7 @@ M.PACKS = {
     slot_start = 0x100200,
     slot_end = 0x1003FF,
     json_urls = {
-      "https://unpkg.com/nonicons/dist/nonicons.json",
+      "https://raw.githubusercontent.com/ya2s/nonicons/main/src/template/nonicon.json",
       "https://raw.githubusercontent.com/ya2s/nonicons/main/.fantasticonrc.js",
     },
     font_urls = {

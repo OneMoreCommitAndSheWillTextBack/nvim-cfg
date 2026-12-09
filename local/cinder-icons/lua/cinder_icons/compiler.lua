@@ -184,10 +184,11 @@ local function compile_vscode_theme(pack, decoded)
   local default_file = resolved_defs[decoded.file or "_file"]
     or resolved_defs._default
     or { glyph = vim.fn.nr2char(pack.slot_start), hl = "CinderIconGrey" }
-  -- Folders intentionally stay understated monochrome grey like Monokai Pro.
-  local raw_folder = resolved_defs[decoded.folder or "_folder"]
+  -- Folders stay understated monochrome grey; if the upstream font omits a folder
+  -- glyph (as VS Code Seti does), use Codicons' outline folder from Nerd Fonts v3.
+  local raw_folder = decoded.folder and resolved_defs[decoded.folder] or resolved_defs._folder
   local default_dir = {
-    glyph = (raw_folder and raw_folder.glyph) or default_file.glyph,
+    glyph = (raw_folder and raw_folder.glyph) or "\u{ea83}",
     hl = "CinderIconGrey",
   }
 
@@ -263,32 +264,44 @@ local NONICONS_RULES = {
   filetype = {
     c = { "c", "CinderIconRed" },
     cpp = { "c-plusplus", "CinderIconBlue" },
+    cs = { "c-sharp", "CinderIconPurple" },
     cuda = { "c-plusplus", "CinderIconGreen" },
     cmake = { "gear", "CinderIconCyan" },
-    make = { "terminal", "CinderIconOrange" },
+    make = { "tools", "CinderIconOrange" },
     java = { "java", "CinderIconOrange" },
+    kotlin = { "kotlin", "CinderIconPurple" },
     scala = { "scala", "CinderIconRed" },
     sbt = { "scala", "CinderIconRed" },
     lua = { "lua", "CinderIconCyan" },
     python = { "python", "CinderIconGreen" },
     rust = { "rust", "CinderIconOrange" },
     go = { "go", "CinderIconCyan" },
+    ruby = { "ruby", "CinderIconRed" },
+    php = { "php", "CinderIconPurple" },
+    perl = { "perl", "CinderIconCyan" },
+    r = { "r", "CinderIconBlue" },
+    dart = { "dart", "CinderIconCyan" },
+    swift = { "swift", "CinderIconOrange" },
     javascript = { "javascript", "CinderIconYellow" },
     typescript = { "typescript", "CinderIconBlue" },
     javascriptreact = { "react", "CinderIconCyan" },
     typescriptreact = { "react", "CinderIconCyan" },
     vue = { "vue", "CinderIconGreen" },
+    svelte = { "svelte", "CinderIconRed" },
+    angular = { "angular", "CinderIconRed" },
     html = { "html", "CinderIconOrange" },
     css = { "css", "CinderIconBlue" },
+    graphql = { "graphql", "CinderIconRed" },
     json = { "json", "CinderIconPurple" },
     jsonc = { "json", "CinderIconPurple" },
     yaml = { "yaml", "CinderIconYellow" },
     toml = { "toml", "CinderIconPurple" },
+    terraform = { "terraform", "CinderIconPurple" },
     markdown = { "markdown", "CinderIconGreen" },
     sh = { "terminal", "CinderIconGreen" },
     bash = { "terminal", "CinderIconGreen" },
     zsh = { "terminal", "CinderIconGreen" },
-    dockerfile = { "docker", "CinderIconCyan" },
+    dockerfile = { "container", "CinderIconCyan" },
     gitcommit = { "git-commit", "CinderIconOrange" },
     verilog = { "cpu", "CinderIconCyan" },
     systemverilog = { "cpu", "CinderIconCyan" },
@@ -296,16 +309,17 @@ local NONICONS_RULES = {
     sql = { "database", "CinderIconPurple" },
   },
   file = {
-    ["Dockerfile"] = { "docker", "CinderIconCyan" },
-    ["docker-compose.yml"] = { "docker", "CinderIconCyan" },
-    ["docker-compose.yaml"] = { "docker", "CinderIconCyan" },
+    ["Dockerfile"] = { "container", "CinderIconCyan" },
+    ["docker-compose.yml"] = { "container", "CinderIconCyan" },
+    ["docker-compose.yaml"] = { "container", "CinderIconCyan" },
     [".gitignore"] = { "git-branch", "CinderIconOrange" },
     [".gitattributes"] = { "git-branch", "CinderIconOrange" },
-    ["Makefile"] = { "terminal", "CinderIconOrange" },
+    ["Makefile"] = { "tools", "CinderIconOrange" },
     ["CMakeLists.txt"] = { "gear", "CinderIconCyan" },
     ["README.md"] = { "book", "CinderIconGreen" },
-    ["LICENSE"] = { "key", "CinderIconYellow" },
+    ["LICENSE"] = { "law", "CinderIconYellow" },
     ["package.json"] = { "npm", "CinderIconRed" },
+    ["yarn.lock"] = { "yarn", "CinderIconBlue" },
   },
 }
 
@@ -315,21 +329,26 @@ local CODICONS_RULES = {
   filetype = {
     c = { "file-code", "CinderIconRed" },
     cpp = { "file-code", "CinderIconBlue" },
+    cuda = { "file-code", "CinderIconGreen" },
     cmake = { "tools", "CinderIconCyan" },
-    make = { "terminal", "CinderIconOrange" },
+    make = { "tools", "CinderIconOrange" },
     java = { "symbol-class", "CinderIconOrange" },
-    scala = { "symbol-Interface", "CinderIconRed" },
+    scala = { "symbol-interface", "CinderIconRed" },
     sbt = { "package", "CinderIconRed" },
     lua = { "symbol-method", "CinderIconCyan" },
-    python = { "snake", "CinderIconGreen" },
+    python = { "symbol-namespace", "CinderIconGreen" },
     rust = { "gear", "CinderIconOrange" },
-    go = { "file-code", "CinderIconCyan" },
+    go = { "symbol-module", "CinderIconCyan" },
     javascript = { "symbol-event", "CinderIconYellow" },
-    typescript = { "symbol-Parameter", "CinderIconBlue" },
+    typescript = { "symbol-parameter", "CinderIconBlue" },
+    javascriptreact = { "symbol-event", "CinderIconCyan" },
+    typescriptreact = { "symbol-parameter", "CinderIconCyan" },
+    html = { "code", "CinderIconOrange" },
+    css = { "symbol-color", "CinderIconBlue" },
     json = { "json", "CinderIconPurple" },
     jsonc = { "json", "CinderIconPurple" },
-    yaml = { "settings", "CinderIconYellow" },
-    toml = { "settings", "CinderIconPurple" },
+    yaml = { "settings-gear", "CinderIconYellow" },
+    toml = { "settings-gear", "CinderIconPurple" },
     markdown = { "markdown", "CinderIconGreen" },
     sh = { "terminal-bash", "CinderIconGreen" },
     bash = { "terminal-bash", "CinderIconGreen" },
@@ -338,11 +357,13 @@ local CODICONS_RULES = {
     gitcommit = { "git-commit", "CinderIconOrange" },
     verilog = { "chip", "CinderIconCyan" },
     systemverilog = { "chip", "CinderIconCyan" },
+    vim = { "edit-code", "CinderIconGreen" },
     sql = { "database", "CinderIconPurple" },
   },
   file = {
     ["Dockerfile"] = { "vm", "CinderIconCyan" },
-    [".gitignore"] = { "source-control", "CinderIconOrange" },
+    [".gitignore"] = { "git-branch", "CinderIconOrange" },
+    [".gitattributes"] = { "git-branch", "CinderIconOrange" },
     ["Makefile"] = { "tools", "CinderIconOrange" },
     ["CMakeLists.txt"] = { "tools", "CinderIconCyan" },
     ["README.md"] = { "book", "CinderIconGreen" },
@@ -397,25 +418,81 @@ local EXT_TO_FT = {
   vim = "vim",
 }
 
+local function parse_map_codepoint(val)
+  if type(val) == "number" then
+    return val
+  end
+  if type(val) ~= "string" or val == "" then
+    return nil
+  end
+  -- Explicit `\e001` or `0xf101` hex strings vs decimal string keys like `"60000"` in codicons.
+  local explicit_hex = val:match("^\\+u?([0-9a-fA-F]+)$") or val:match("^0[xX]([0-9a-fA-F]+)$")
+  if explicit_hex then
+    return tonumber(explicit_hex, 16)
+  end
+  if val:match("^%d+$") then
+    return tonumber(val, 10)
+  end
+  local bare_hex = val:match("^([0-9a-fA-F]+)$")
+  if bare_hex then
+    return tonumber(bare_hex, 16)
+  end
+  return nil
+end
+
 ---@param pack CinderIcons.Pack
 ---@param decoded table
----@return table, integer
+---@return table? opts_table, integer? count
 local function compile_glyph_map(pack, decoded)
   local glyph_by_name = {}
-  for name, raw_cp in pairs(decoded) do
-    local cp = parse_font_character(raw_cp)
+  local first_valid_glyph = nil
+  local min_cp = math.huge
+
+  local function register_alias(icon_name, cp)
+    if type(icon_name) ~= "string" or icon_name == "" then
+      return
+    end
     local glyph = cp and M.remap_glyph(pack, cp) or nil
-    if glyph then
-      glyph_by_name[name] = glyph
-      glyph_by_name[name:lower()] = glyph_by_name[name:lower()] or glyph
+    if not glyph then
+      return
+    end
+    if cp < min_cp then
+      min_cp = cp
+      first_valid_glyph = glyph
+    end
+    local lower = icon_name:lower()
+    glyph_by_name[icon_name] = glyph_by_name[icon_name] or glyph
+    glyph_by_name[lower] = glyph_by_name[lower] or glyph
+    -- Strip size suffixes such as `-16` / `-24` used by `ya2s/nonicons`.
+    local unsized = lower:gsub("%-%d+$", "")
+    if unsized ~= lower and unsized ~= "" then
+      glyph_by_name[unsized] = glyph_by_name[unsized] or glyph
+    end
+  end
+
+  for k, v in pairs(decoded) do
+    if type(v) == "table" then
+      -- `microsoft/vscode-codicons` mapping.json: `{ "60000": ["add", "plus"], ... }`
+      local cp = parse_map_codepoint(k)
+      for _, alias in ipairs(v) do
+        register_alias(alias, cp)
+      end
+    elseif type(v) == "string" and tonumber(k, 10) ~= nil and parse_map_codepoint(v) == nil then
+      -- `{ "60000": "add" }`
+      register_alias(v, parse_map_codepoint(k))
+    else
+      -- `{ "lua-16": 61790 }` or `{ "lua": "\\f120" }`
+      register_alias(k, parse_map_codepoint(v))
     end
   end
 
   local rules = pack.map_flavor == "codicons" and CODICONS_RULES or NONICONS_RULES
   local fallback_glyph = glyph_by_name[rules.default_file.icon]
     or glyph_by_name["file"]
-    or vim.fn.nr2char(pack.slot_start)
+    or first_valid_glyph
+    or vim.fn.nr2char(pack.slot_start + 1)
   local dir_glyph = glyph_by_name[rules.default_dir.icon]
+    or (rules.default_dir.fallback_icon and glyph_by_name[rules.default_dir.fallback_icon])
     or glyph_by_name["folder"]
     or glyph_by_name["file-directory"]
     or fallback_glyph
