@@ -1811,6 +1811,151 @@ run_case("the embedded tmux client still attaches through its own buffer", funct
   provider:close()
 end)
 
+run_case("a dedicated tmux socket hides the status bar and ignores outer host locks", function()
+  local Tmux = require("cinder_terminal.tmux")
+  local TmuxProvider = require("cinder_terminal.providers.tmux")
+  local prev_tmux, prev_pane = vim.env.TMUX, vim.env.TMUX_PANE
+  vim.env.TMUX = "/tmp/outer-host.sock,9999,0"
+  vim.env.TMUX_PANE = "%0"
+
+  local provider = TmuxProvider.new({ socket_name = "cinder", status = false })
+  eq(provider.tmux.socket_name, "cinder", "uses the dedicated socket name")
+  eq(provider.tmux.socket_path, nil, "does not adopt the outer TMUX socket path")
+  eq(provider.tmux.config_file, "/dev/null", "isolates the daemon from ~/.tmux.conf")
+  eq(provider.host_session_id, nil, "does not lock $0 on the isolated server")
+  eq(provider.host_pane_id, nil, "does not lock %0 on the isolated server")
+
+  local attach = table.concat(provider.tmux:attach_command("$0"), " ")
+  truthy(attach:find("-L cinder", 1, true) ~= nil, "attaches to the cinder socket")
+  truthy(attach:find("-f /dev/null", 1, true) ~= nil, "starts with a clean config")
+  truthy(attach:find("set-option -g status off", 1, true) ~= nil, "turns off the global status bar")
+  truthy(attach:find("set-option -t $0 status off", 1, true) ~= nil, "turns off the session status bar")
+
+  local parsed = Tmux.parse_captured_pane("__CINDER_PANE__\t0\t8\t2\t80\t24\t37\n\27[32mline-1\27[0m\nline-2\nprompt>\n")
+  truthy(parsed ~= nil, "parses combined display-message + capture-pane output")
+  eq(parsed.alternate_on, false, "reads normal screen flag")
+  eq(parsed.cursor_x, 8, "reads cursor_x")
+  eq(parsed.cursor_y, 2, "reads cursor_y")
+  eq(parsed.pane_height, 24, "reads pane_height")
+  eq(parsed.history_size, 37, "reads history_size")
+  eq(#parsed.lines, 3, "splits captured lines without trailing empty line")
+
+  vim.env.TMUX, vim.env.TMUX_PANE = prev_tmux, prev_pane
+end)
+
+run_case("leaving typing mode swaps a scrollback snapshot in and restores the live buffer on insert", function()
+  local live_buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_call(live_buf, function()
+    vim.fn.jobstart({ vim.o.shell, "-c", "sleep 5" }, { term = true })
+  end)
+  truthy(
+    wait_for(2000, function()
+      return vim.bo[live_buf].buftype == "terminal"
+    end),
+    "live terminal buffer is ready"
+  )
+
+  local history = {}
+  for i = 1, 60 do
+    history[i] = ("row-%03d"):format(i)
+  end
+  history[60] = "prompt>"
+
+  local alternate = false
+  local node = { id = "mock:1", kind = "terminal", provider = "mock", parent = "mock:c", label = "1 work" }
+  local container = {
+    id = "mock:c",
+    kind = "container",
+    provider = "mock",
+    mark = "T",
+    label = "work",
+    detail = "1 window",
+    children = { node },
+  }
+  local mock_provider = {
+    name = "mock",
+    mark = "T",
+    capabilities = providers.capabilities({ create_container = true, create_terminal = true }),
+    snapshot = function(_, cb)
+      cb(true, { container })
+    end,
+    show = function(_, _, cb)
+      cb(true, live_buf)
+    end,
+    capture_scrollback = function()
+      if alternate then
+        return nil
+      end
+      return {
+        alternate_on = false,
+        cursor_x = 8,
+        cursor_y = 9,
+        pane_width = 80,
+        pane_height = 10,
+        history_size = 50,
+        lines = history,
+      }
+    end,
+  }
+
+  local workspace = stub_workspace({ mock_provider })
+  workspace:open()
+  workspace:refresh()
+  workspace:select_item("mock:1")
+  workspace:set_focus("terminal")
+  truthy(
+    wait_for(1000, function()
+      return api.nvim_win_get_buf(workspace.state.win.terminal) == live_buf
+    end),
+    "pane starts on the live buffer"
+  )
+
+  -- Simulate leaving typing mode (`t` -> `nt`) while focused on the terminal pane.
+  workspace.state.terminal_insert = true
+  local real_mode = api.nvim_get_mode
+  api.nvim_get_mode = function()
+    return { mode = "nt" }
+  end
+  api.nvim_exec_autocmds("ModeChanged", {})
+  api.nvim_get_mode = real_mode
+
+  local sbuf = workspace.state.scrollback_buf
+  truthy(sbuf ~= nil and api.nvim_buf_is_valid(sbuf), "a scrollback snapshot buffer was created")
+  eq(api.nvim_win_get_buf(workspace.state.win.terminal), sbuf, "the pane displays the scrollback buffer")
+  eq(api.nvim_buf_line_count(sbuf), 60, "the full 60-line history is in the buffer")
+  eq(api.nvim_buf_get_lines(sbuf, 0, 1, false)[1], "row-001", "the earliest scrollback row is preserved")
+  eq(vim.fn.line(".", workspace.state.win.terminal), 60, "cursor lands on the active prompt line at the bottom")
+  truthy(vim.fn.line("w0", workspace.state.win.terminal) > 1, "viewport stays anchored to the bottom screen")
+  truthy(bound_keys(sbuf, "n")[key_code("<C-b>")], "<C-b> remains bound to return to the list in normal mode")
+
+  -- Re-entering typing mode restores the live buffer and cleans up the snapshot.
+  api.nvim_get_mode = function()
+    return { mode = "t" }
+  end
+  api.nvim_exec_autocmds("ModeChanged", {})
+  api.nvim_get_mode = real_mode
+
+  eq(api.nvim_win_get_buf(workspace.state.win.terminal), live_buf, "entering insert swaps the live buffer back")
+  eq(workspace.state.scrollback_buf, nil, "scrollback state is cleared")
+  eq(api.nvim_buf_is_valid(sbuf), false, "temporary scrollback buffer is deleted without leaking")
+
+  -- When an alternate-screen TUI (`htop`, `less`) is active, stay on the live buffer.
+  alternate = true
+  workspace.state.terminal_insert = true
+  api.nvim_get_mode = function()
+    return { mode = "nt" }
+  end
+  api.nvim_exec_autocmds("ModeChanged", {})
+  api.nvim_get_mode = real_mode
+  eq(api.nvim_win_get_buf(workspace.state.win.terminal), live_buf, "alternate-screen programs stay on the live buffer")
+  eq(workspace.state.scrollback_buf, nil, "no snapshot buffer is created for alternate screen")
+
+  workspace:close()
+  if api.nvim_buf_is_valid(live_buf) then
+    api.nvim_buf_delete(live_buf, { force = true })
+  end
+end)
+
 run_case("the tmux client keeps quiet while it backs off, and reports the first failure", function()
   local provider, node = tmux_provider(fake_tmux({ "exit 1" }))
   local latest

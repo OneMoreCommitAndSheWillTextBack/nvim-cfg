@@ -320,9 +320,10 @@ class Report:
 def check_modes(pane, report, drive, scrollback):
     """Every mode check, shared by the local and the tmux phase.
 
-    `scrollback` says whether the pane's buffer holds history the pane can
-    scroll through: a local pty keeps every line it printed, while a tmux
-    client redraws one screenful and keeps its own scrollback inside tmux.
+    `scrollback` says whether the pane's buffer in normal mode holds full
+    multi-page history: a local pty keeps every line it printed, and the tmux
+    provider captures the pane's full history into a virtual terminal buffer
+    whenever the pane leaves Terminal-Job mode.
     """
 
     def focus_pane():
@@ -383,13 +384,35 @@ def check_modes(pane, report, drive, scrollback):
     report.step("normal mode advertises its own keys", normal_hint)
 
     def select():
+        if scrollback:
+            # Before scrolling, the snapshot must start anchored to the bottom
+            # screen instead of jumping the viewport to line 1 on entry.
+            require(
+                int(pane.pane().get("top", "0")) > 1 and int(pane.pane().get("lines", "0")) >= 200,
+                "normal mode did not preserve multi-page scrollback anchored at the bottom: %s" % pane.pane(),
+            )
+            # Page up and down inside visual mode (`v` + `<C-u>` / `<C-d>`) before `ggvj`.
+            bottom_top = int(pane.pane()["top"])
+            pane.send(b"v\x15")  # v + <C-u>
+            require(pane.wait_state("v"), "v did not start visual mode: %s" % pane.state())
+            deadline = time.time() + 2
+            paged_up = False
+            while time.time() < deadline:
+                pane.pump(0.1)
+                if pane.pane().get("mode") == "v" and int(pane.pane().get("top", bottom_top)) < bottom_top:
+                    paged_up = True
+                    break
+            require(paged_up, "<C-u> in visual mode did not page up through history: %s" % pane.pane())
+            pane.send(b"\x04\x1b")  # <C-d> page back down, then <Esc> to reset selection
+            require(pane.wait_state("nt", timeout=2), "leaving visual mode did not return to nt: %s" % pane.state())
+
         pane.send("ggvj")
         require(pane.wait_state("v"), "ggvj did not start a visual selection: %s" % pane.state())
         deadline = time.time() + 2
         while time.time() < deadline:
             pane.pump(0.1)
             if pane.pane().get("mode") == "v" and pane.pane().get("top") == "1":
-                return "selection starts at the top of the scrollback"
+                return "selection pages in v mode and reaches line 1"
         raise Failure("gg did not scroll the pane to its top: %s" % pane.pane())
 
     report.step("normal mode selects with native v", select)
@@ -400,6 +423,11 @@ def check_modes(pane, report, drive, scrollback):
         while time.time() < deadline and not pane.yanks():
             pane.pump(0.1)
         require(pane.yanks(), "y did not reach the unnamed register")
+        if scrollback:
+            require(
+                pane.yanks()[0].strip() == "1",
+                "ggvj yanked %r instead of line 1 of the scrollback" % (pane.yanks(),),
+            )
         return "%d lines yanked" % len(pane.yanks())
 
     report.step("normal mode yanks with native y", yank)
@@ -562,7 +590,19 @@ def tmux_phase(workdir):
         return True
 
     try:
-        check_modes(pane, report, drive, scrollback=False)
+        check_modes(pane, report, drive, scrollback=True)
+
+        def status_bar_hidden():
+            out = subprocess.check_output(
+                [shutil.which("tmux"), "-L", SOCKET_NAME, "show-options", "-g", "-v", "status"],
+                env=env,
+                text=True,
+                timeout=5,
+            ).strip()
+            require(out == "off", "expected tmux status bar to be off, got %r" % out)
+            return "status=off"
+
+        report.step("the embedded tmux server hides its bottom status bar", status_bar_hidden)
     finally:
         pane.close()
         kill_tmux(env)
@@ -570,6 +610,9 @@ def tmux_phase(workdir):
 
 
 def main():
+    if not shutil.which("nvim"):
+        print("nvim: command not found", file=sys.stderr)
+        return 127
     workdir = tempfile.mkdtemp(prefix="cinder-e2e-")
     reports = [local_phase(workdir)]
     if "--tmux" in sys.argv[1:]:

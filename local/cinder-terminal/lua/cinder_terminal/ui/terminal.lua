@@ -16,6 +16,35 @@ local valid_win = util.valid_win
 local ESCAPE_WINDOW_MS = 300
 local ATTACH_DEBOUNCE = 60
 
+---Strip ANSI CSI/OSC sequences to measure the visible width of a captured line.
+---@param text string
+---@return string
+local function strip_ansi(text)
+  return (text:gsub("\27%].-\7", ""):gsub("\27%].-\27\\", ""):gsub("\27%[[0-9;:?]*[A-Za-z]", ""))
+end
+
+---0-based byte offset corresponding to a 0-based display column on `text`.
+---@param text string
+---@param target_col number
+---@return number
+local function byte_col_at_display_col(text, target_col)
+  if not text or text == "" or target_col <= 0 then
+    return 0
+  end
+  local chars = vim.fn.strchars(text)
+  local width, byte_offset = 0, 0
+  for idx = 0, chars - 1 do
+    local ch = vim.fn.strcharpart(text, idx, 1)
+    local ch_w = vim.fn.strdisplaywidth(ch)
+    if width + ch_w > target_col then
+      break
+    end
+    width = width + ch_w
+    byte_offset = byte_offset + #ch
+  end
+  return byte_offset
+end
+
 ---@class CinderTerminal.UI
 local M = {}
 
@@ -97,6 +126,146 @@ function M:terminal_escape()
   self:send_to_job("\27")
 end
 
+---Delete any temporary scrollback snapshot buffer and forget its pairing.
+function M:clear_scrollback()
+  local state = self.state
+  local sbuf = state.scrollback_buf
+  state.scrollback_buf = nil
+  state.live_buf = nil
+  if sbuf then
+    state.mapped_buffers[sbuf] = nil
+    if valid_buf(sbuf) then
+      pcall(api.nvim_buf_delete, sbuf, { force = true })
+    end
+  end
+end
+
+---Replace the live embedded client buffer with a read-only virtual terminal
+---buffer populated with the provider's full ANSI scrollback, aligned to the
+---exact screen topline and cursor cell the user just left.
+function M:enter_scrollback()
+  local state = self.state
+  local win = state.win.terminal
+  if state.swapping_scrollback or not valid_win(win) then
+    return
+  end
+  local live_buf = api.nvim_win_get_buf(win)
+  if not valid_buf(live_buf) or vim.bo[live_buf].buftype ~= "terminal" or live_buf == state.scrollback_buf then
+    return
+  end
+  local node = self:selected_item()
+  local provider = self:provider(node)
+  if not provider or type(provider.capture_scrollback) ~= "function" then
+    return
+  end
+  local captured = provider:capture_scrollback(node)
+  if not captured then
+    return
+  end
+
+  state.swapping_scrollback = true
+  local ok = pcall(function()
+    self:clear_scrollback()
+    local sbuf = api.nvim_create_buf(false, true)
+    vim.bo[sbuf].bufhidden = "hide"
+    vim.bo[sbuf].buflisted = false
+    vim.bo[sbuf].swapfile = false
+    vim.bo[sbuf].scrollback = 50000
+    vim.bo[sbuf].filetype = "cinder_tmux_scrollback"
+
+    -- Attach `sbuf` to `win` before `nvim_open_term` so vterm inherits the
+    -- exact inner width and height of the terminal card without extra wrapping.
+    vim.wo[win].winfixbuf = false
+    api.nvim_win_set_buf(win, sbuf)
+    vim.wo[win].winfixbuf = true
+
+    local chan = api.nvim_open_term(sbuf, {
+      on_input = function(_, _, _, data)
+        if data and data ~= "" and valid_buf(live_buf) then
+          local live_chan = vim.bo[live_buf].channel
+          if live_chan and live_chan > 0 then
+            pcall(api.nvim_chan_send, live_chan, data)
+          end
+        end
+        vim.schedule(function()
+          if self:is_open() and self.state.scrollback_buf == sbuf then
+            self:exit_scrollback({ insert = true })
+          end
+        end)
+      end,
+    })
+
+    local lines = vim.list_slice(captured.lines or {})
+    if #lines == 0 then
+      lines = { "" }
+    end
+    local pane_h = math.max(1, captured.pane_height or api.nvim_win_get_height(win))
+    local screen_top = math.max(1, #lines - pane_h + 1)
+    local cursor_idx = math.max(1, math.min(#lines, screen_top + (captured.cursor_y or 0)))
+    local cursor_x = captured.cursor_x or 0
+    if cursor_x > 0 then
+      local vis_w = vim.fn.strdisplaywidth(strip_ansi(lines[cursor_idx] or ""))
+      if cursor_x > vis_w then
+        lines[cursor_idx] = (lines[cursor_idx] or "") .. string.rep(" ", cursor_x - vis_w)
+      end
+    end
+
+    api.nvim_chan_send(chan, table.concat(lines, "\r\n"))
+    local expected = #lines
+    vim.wait(150, function()
+      return api.nvim_buf_line_count(sbuf) >= expected
+    end, 1)
+
+    state.scrollback_buf = sbuf
+    state.live_buf = live_buf
+    state.mapped_buffers[sbuf] = true
+    self:map_terminal_buffer(sbuf)
+
+    local total = api.nvim_buf_line_count(sbuf)
+    local win_h = api.nvim_win_get_height(win)
+    local final_screen_top = math.max(1, total - pane_h + 1)
+    local topline = math.max(1, total - win_h + 1)
+    local lnum = math.max(1, math.min(total, final_screen_top + (captured.cursor_y or 0)))
+    local rendered = api.nvim_buf_get_lines(sbuf, lnum - 1, lnum, false)[1] or ""
+    local col = byte_col_at_display_col(rendered, cursor_x)
+    api.nvim_win_call(win, function()
+      vim.fn.winrestview({ topline = topline, lnum = lnum, col = col })
+    end)
+  end)
+  state.swapping_scrollback = false
+  if not ok and valid_buf(live_buf) and valid_win(win) then
+    vim.wo[win].winfixbuf = false
+    pcall(api.nvim_win_set_buf, win, live_buf)
+    vim.wo[win].winfixbuf = true
+    self:clear_scrollback()
+  end
+end
+
+---Swap the live terminal buffer back into the pane when leaving scrollback.
+---@param opts? { insert?: boolean }
+function M:exit_scrollback(opts)
+  opts = opts or {}
+  local state = self.state
+  local sbuf = state.scrollback_buf
+  local live_buf = state.live_buf
+  if state.swapping_scrollback or not sbuf then
+    return
+  end
+  state.swapping_scrollback = true
+  local win = state.win.terminal
+  if valid_win(win) and valid_buf(live_buf) and api.nvim_win_get_buf(win) == sbuf then
+    vim.wo[win].winfixbuf = false
+    pcall(api.nvim_win_set_buf, win, live_buf)
+    vim.wo[win].winfixbuf = true
+    if opts.insert then
+      state.terminal_insert = true
+      self:enter_terminal_insert()
+    end
+  end
+  self:clear_scrollback()
+  state.swapping_scrollback = false
+end
+
 ---@param buf number
 ---@param title string
 function M:set_terminal_buffer(buf, title)
@@ -104,6 +273,9 @@ function M:set_terminal_buffer(buf, title)
   local win = state.win.terminal
   if not valid_win(win) then
     return
+  end
+  if buf ~= state.scrollback_buf then
+    self:clear_scrollback()
   end
   state.terminal_title = title or ""
   local previous = api.nvim_win_get_buf(win)
@@ -167,6 +339,7 @@ end
 ---Force the next render to re-show the selected terminal. Called after the
 ---embedded tmux client exits.
 function M:invalidate_terminal()
+  self:clear_scrollback()
   self.state.attached_item_id = nil
   self.state.attach_generation = self.state.attach_generation + 1
   self:schedule_attach()

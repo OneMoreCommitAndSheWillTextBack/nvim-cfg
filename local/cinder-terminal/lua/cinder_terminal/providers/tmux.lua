@@ -52,6 +52,16 @@ end
 ---@return CinderTerminal.Provider.Tmux
 function M.new(opts)
   opts = opts or {}
+  local status = opts.status
+  if status == nil and opts.socket_name and opts.socket_name ~= false then
+    status = false
+  end
+  local tmux = Tmux.new(vim.tbl_extend("force", opts, { status = status }))
+  local env_socket = Tmux.socket_from_env()
+  -- Host-session locks only apply when the provider talks to the very same
+  -- tmux server that hosts this Neovim process; an isolated `-L cinder` daemon
+  -- never shares panes or sizes with an outer tmux session.
+  local shares_host_server = not tmux.socket_name and env_socket ~= nil and tmux.socket_path == env_socket
   return setmetatable({
     name = "tmux",
     mark = "T",
@@ -67,9 +77,9 @@ function M.new(opts)
     }),
     create_labels = { container = "tmux session" },
     opts = opts,
-    tmux = Tmux.new(opts),
-    host_session_id = Tmux.session_from_env(),
-    host_pane_id = vim.env.TMUX_PANE,
+    tmux = tmux,
+    host_session_id = shares_host_server and Tmux.session_from_env() or nil,
+    host_pane_id = shares_host_server and vim.env.TMUX_PANE or nil,
     sessions = {},
     containers = {},
     terminals = {},
@@ -466,6 +476,60 @@ end
 
 -- Actions -----------------------------------------------------------------
 
+---Resolve the starting directory for new persistent sessions and windows,
+---following the same project/workspace root rules as local sessions.
+---@return string?
+function M:root_cwd()
+  local configured = self.opts.cwd
+  if type(configured) == "function" then
+    configured = configured()
+  end
+  local dir
+  if type(configured) == "string" and configured ~= "" then
+    dir = configured
+  elseif _G.LazyVim and type(LazyVim.root) == "function" then
+    dir = LazyVim.root()
+  elseif self.opts.root_markers ~= false and vim.fs.root then
+    local ok, ret = pcall(vim.fs.root, 0, self.opts.root_markers or { ".git" })
+    if ok and ret then
+      dir = ret
+    end
+  end
+  dir = dir or vim.fn.getcwd()
+  if type(dir) == "string" and dir ~= "" then
+    local ok, norm = pcall(vim.fs.normalize, vim.fn.fnamemodify(vim.fn.expand(dir), ":p"))
+    local candidate = ok and norm or dir
+    if vim.fn.isdirectory(candidate) == 1 then
+      return candidate
+    end
+  end
+end
+
+---Capture the active pane's full ANSI history when it is on the normal screen.
+---Returns `nil` when the pane runs an alternate-screen TUI (`htop`, `less`,
+---nested editors) so the pane stays on the live buffer instead of splicing
+---shell history above a full-screen program.
+---@param node? CinderTerminal.Node
+---@return CinderTerminal.Tmux.CapturedPane?
+function M:capture_scrollback(node)
+  if not running(self.client.job) or vim.fn.executable(self.tmux.binary) ~= 1 then
+    return nil
+  end
+  local terminal = node and self.terminals[node.id] or node
+  local target = (terminal and (terminal.window_id or terminal.active_pane_id))
+    or self.client.window_id
+    or (terminal and terminal.session_id)
+    or self.client.session_id
+  if not target then
+    return nil
+  end
+  local captured = self.tmux:capture_pane(target)
+  if not captured or captured.alternate_on then
+    return nil
+  end
+  return captured
+end
+
 ---@param cb fun(ok: boolean, id?: string, error?: string)
 function M:create_container(cb)
   local list = self.sessions
@@ -473,7 +537,8 @@ function M:create_container(cb)
   for _, session in ipairs(list) do
     used[session.name] = true
   end
-  local base = vim.fn.fnamemodify(vim.fn.getcwd(), ":t")
+  local cwd = self:root_cwd()
+  local base = vim.fn.fnamemodify(cwd or vim.fn.getcwd(), ":t")
   if base == "" then
     base = "tmux"
   end
@@ -502,7 +567,7 @@ function M:create_container(cb)
         return
       end
       cb(true, "tmux:" .. session_id)
-    end)
+    end, cwd)
   end)
 end
 
@@ -515,13 +580,14 @@ function M:create_terminal(container, cb)
     cb(false, nil, "session no longer exists")
     return
   end
+  local cwd = self:root_cwd()
   self.tmux:new_window(session_id, function(ok, window_id, error)
     if not ok then
       cb(false, nil, error)
       return
     end
     cb(true, "tmux:" .. window_id)
-  end)
+  end, cwd)
 end
 
 ---@param node CinderTerminal.Node

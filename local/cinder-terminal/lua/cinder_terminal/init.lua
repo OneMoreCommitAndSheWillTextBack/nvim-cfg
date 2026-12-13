@@ -44,7 +44,10 @@ local defaults = {
   keymaps = {},
   providers = {
     ["local"] = { enabled = true },
-    tmux = { enabled = true },
+    tmux = {
+      enabled = true,
+      status = false,
+    },
   },
 }
 
@@ -81,10 +84,27 @@ local function build_providers(options)
 
   local tmux_opts = options.providers.tmux or {}
   if tmux_opts.enabled ~= false then
+    local socket_path = tmux_opts.socket_path or options.socket_path
+    local socket_name
+    if tmux_opts.socket_name ~= nil then
+      socket_name = tmux_opts.socket_name
+    elseif options.socket_name ~= nil then
+      socket_name = options.socket_name
+    elseif not socket_path then
+      socket_name = "cinder"
+    end
+    if socket_path then
+      socket_name = nil
+    end
     providers[#providers + 1] = TmuxProvider.new({
       tmux_binary = tmux_opts.tmux_binary or options.tmux_binary,
-      socket_name = tmux_opts.socket_name or options.socket_name,
-      socket_path = tmux_opts.socket_path or options.socket_path,
+      socket_name = socket_name,
+      socket_path = socket_path,
+      status = tmux_opts.status,
+      config_file = tmux_opts.config_file,
+      history_limit = tmux_opts.history_limit,
+      cwd = tmux_opts.cwd or options.cwd,
+      root_markers = tmux_opts.root_markers or options.root_markers,
     })
   end
   return providers

@@ -24,12 +24,16 @@ Two providers supply the rows:
   first open starts one (so the workspace opens on a job, not on an empty
   list) unless `providers.local.auto_shell = false`. Hiding the workspace
   keeps the shells alive, quitting Neovim does not.
-- `tmux` — tmux sessions (rows) and their windows (items), driven by a single
-  embedded tmux client. Quitting Neovim leaves the tmux server untouched.
+- `tmux` — persistent sessions (rows) and their windows (items) on an isolated
+  `tmux -L cinder -f /dev/null` daemon (`status = false`, no bottom bar), driven
+  by a single embedded tmux client while typing and a full-history virtual
+  terminal snapshot (`capture-pane` into `nvim_open_term`) in normal/visual mode.
+  Quitting Neovim or losing SSH leaves the daemon untouched.
 
-The session that hosts Neovim is marked `current`. It can be browsed, but
-attaching to it or killing it is refused: the embedded client would resize the
-very pane Neovim runs in, and killing it would take the editor down.
+When `providers.tmux.socket_name = false` opts into the surrounding `$TMUX`
+server instead, the session that hosts Neovim is marked `current`: it can be
+browsed, but attaching to it or killing it is refused so the embedded client
+cannot resize or kill the pane Neovim runs in.
 
 Adding a backend later (docker, ssh) means adding a provider, not a panel.
 

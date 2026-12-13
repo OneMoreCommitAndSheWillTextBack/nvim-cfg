@@ -65,9 +65,15 @@ function M:release_buffer(buf)
     return
   end
   local win = state.win.terminal
-  if not valid_win(win) or api.nvim_win_get_buf(win) ~= buf then
+  if not valid_win(win) then
     return
   end
+  local shown = api.nvim_win_get_buf(win)
+  local paired_scrollback = state.scrollback_buf and shown == state.scrollback_buf and state.live_buf == buf
+  if shown ~= buf and not paired_scrollback then
+    return
+  end
+  self:clear_scrollback()
   self:show_hint({ "" })
 end
 

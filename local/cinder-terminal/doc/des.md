@@ -88,9 +88,22 @@ Node 的字段见 `lua/cinder_terminal/providers/init.lua`。keymap、help 行�
 属于哪张操作面、用哪个键、能力不满足时提示行怎么写。`local` 行没有
 `d`/`r`，`tmux` 没有 `restart`，都是同一张表推出来的。
 
-## 5. tmux 只用一个 client
+## 5. tmux：私有无栏守护与双 Buffer 滚屏接力
 
-- 插件在 Neovim 里只保留一个 `tmux attach` 进程，右栏永远复用它。
+- 默认使用插件专属的隔离守护进程 `tmux -L cinder -f /dev/null`（`socket_name = "cinder"`，
+  `status = false`），不读取 `~/.tmux.conf`，也不继承外部 `$TMUX`。每次建会话或
+  attach 前原子下发 `status off`、`escape-time 0`、`history-limit 50000`，彻底去掉
+  底部状态栏，且与外层可能包裹 Neovim 的保活会话零交集（`socket_name = false`
+  可切回继承外部 `$TMUX` 的共享模式）。
+- 插件在 Neovim 里只保留一个 `tmux attach` 进程，打字态（`t`）下右栏直接复用它。
+- **双 Buffer 历史接力**：`tmux attach` 运行在备用屏（Alternate Screen）上，
+  Neovim 的 live buffer 只有一屏高。因此在终端面板从 `t` 退回 normal mode（`nt`）
+  时，插件通过单次 `display-message ; capture-pane -p -e -S - -E -` 抓取完整
+  ANSI 彩色历史与光标坐标（若 `#{alternate_on} == 1` 如正在运行 `htop`/`less`
+  则保持在 live buffer），灌入 `nvim_open_term` 虚拟终端快照 buffer 并对齐到底部
+  视口与原光标位置。此时 `v` 配合 `<C-u>`/`<C-d>`/`gg`/`/` 跨页框选与 `y` 复制
+  与 `local` 终端完全同构；按 `i`/`a` 触发 `ModeChanged`（`*:t`）时 0ms 瞬时切回
+  后台保活的 live buffer 并清理快照。
 - 切换目标用 `switch-client -c <client_tty> -t '<session>:@<window>'`。
   tmux 的 current window 是 per-client 的，所以浏览侧栏不会移动其他终端里
   同一个 session 的画面；旧的 `select-window` 是 session 级的，会误伤。
@@ -151,12 +164,14 @@ attach 立刻失败（socket 不对、server 没了）时，client 会在
 刷新定时器不再跑」。规则：解析统一走 `providers.exit_reason()`，数组、字符串、
 nil、以及混了非字符串元素的数组都要能吃下；事件名 `"exit"` 本身算「没有原因」。
 
-### 6.4 宿主会话：只展示，不 attach、不 kill
+### 6.4 宿主会话（共享外部 `$TMUX` 时）：只展示，不 attach、不 kill
 
-`$TMUX` 的第三个字段是 Neovim 自己所在的 session id，provider 记住它（以及
-`$TMUX_PANE`）。把内嵌 client attach 到宿主会话会形成尺寸回环：client 让
-tmux 把该 session resize 成 client 的尺寸 → 托管 Neovim 的 pane 变小 →
-client 再变小…… 实测 200x55 的界面几次重绘后塌成 35x1。所以：
+当显式设置 `socket_name = false` 接入外部 `$TMUX` server 时，`$TMUX` 的第三个字段
+是 Neovim 自己所在的 session id，provider 记住它（以及 `$TMUX_PANE`）；默认私有
+`socket_name = "cinder"` 与外部 server 隔离，因此不会触发此锁。把内嵌 client
+attach 到同一 server 的宿主会话会形成尺寸回环：client 让 tmux 把该 session resize
+成 client 的尺寸 → 托管 Neovim 的 pane 变小 → client 再变小…… 实测 200x55 的界面
+几次重绘后塌成 35x1。所以共享同一 server 时：
 
 - 该 session 的行尾显示 `· current`；
 - `show()` 直接拒绝，右栏显示 `cannot attach: Neovim runs inside this session`；

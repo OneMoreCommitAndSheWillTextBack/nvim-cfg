@@ -20,11 +20,31 @@
 ---@field tty string
 ---@field session string
 
+---@class CinderTerminal.Tmux.CapturedPane
+---@field alternate_on boolean
+---@field cursor_x number 0-based display column in the visible pane.
+---@field cursor_y number 0-based row in the visible pane.
+---@field pane_width number
+---@field pane_height number
+---@field history_size number
+---@field lines string[] ANSI-styled lines from the top of history to the bottom of the pane.
+
 ---@class CinderTerminal.Tmux
 ---Shell-free tmux adapter. All commands go through `vim.system`; parsing is
 ---kept in pure functions so it can be tested without a running server.
 local M = {}
 M.__index = M
+
+local CAPTURE_META_PREFIX = "__CINDER_PANE__"
+local CAPTURE_META_FORMAT = table.concat({
+  CAPTURE_META_PREFIX,
+  "#{alternate_on}",
+  "#{cursor_x}",
+  "#{cursor_y}",
+  "#{pane_width}",
+  "#{pane_height}",
+  "#{history_size}",
+}, "\t")
 
 local SESSION_FORMAT = table.concat({
   "#{session_id}",
@@ -146,6 +166,40 @@ function M.parse_clients(text)
   return clients
 end
 
+---Parse the combined `display-message ; capture-pane` payload into cursor/screen
+---metadata plus the full ANSI scrollback lines.
+---@param text string?
+---@return CinderTerminal.Tmux.CapturedPane?
+function M.parse_captured_pane(text)
+  if type(text) ~= "string" or text == "" then
+    return nil
+  end
+  text = text:gsub("\r\n", "\n")
+  local nl = text:find("\n", 1, true)
+  local header = nl and text:sub(1, nl - 1) or text
+  local fields = fields_from(header)
+  if fields[1] ~= CAPTURE_META_PREFIX then
+    return nil
+  end
+  local body = nl and text:sub(nl + 1) or ""
+  local lines = {}
+  if body ~= "" then
+    lines = vim.split(body, "\n", { plain = true, trimempty = false })
+    if lines[#lines] == "" then
+      table.remove(lines)
+    end
+  end
+  return {
+    alternate_on = bool(fields[2]),
+    cursor_x = number(fields[3], 0),
+    cursor_y = number(fields[4], 0),
+    pane_width = number(fields[5], 80),
+    pane_height = number(fields[6], 24),
+    history_size = number(fields[7], 0),
+    lines = lines,
+  }
+end
+
 ---@param message string?
 ---@return boolean
 function M.is_no_server_error(message)
@@ -186,26 +240,85 @@ end
 ---@return CinderTerminal.Tmux
 function M.new(opts)
   opts = opts or {}
+  local socket_name = opts.socket_name or nil
+  local socket_path = opts.socket_path or (not socket_name and M.socket_from_env() or nil)
+  -- Dedicated named sockets (such as `-L cinder`) default to `-f /dev/null` so
+  -- user status-bar plugins and prefix hooks in `~/.tmux.conf` never leak into
+  -- the embedded daemon; `config_file = false` opts back into `~/.tmux.conf`.
+  local config_file = opts.config_file
+  if config_file == nil and socket_name ~= nil then
+    config_file = "/dev/null"
+  elseif config_file == false then
+    config_file = nil
+  end
   return setmetatable({
     binary = opts.tmux_binary or "tmux",
-    socket_name = opts.socket_name,
-    -- Adopting the socket of the surrounding tmux keeps every command and the
-    -- embedded client on one server, even when Neovim runs inside tmux on a
-    -- non-default socket (`tmux -L work`); without it `attach-session` would
-    -- look at the default socket and exit immediately.
-    socket_path = opts.socket_path or (not opts.socket_name and M.socket_from_env() or nil),
+    socket_name = socket_name,
+    -- Adopting the socket of the surrounding tmux when no private socket is
+    -- configured keeps every command and the embedded client on one server.
+    socket_path = socket_path,
+    config_file = config_file,
+    status = opts.status,
+    history_limit = tonumber(opts.history_limit) or 50000,
   }, M)
+end
+
+---@return string[]
+function M:server_flags()
+  local flags = {}
+  if self.socket_path and self.socket_path ~= "" then
+    vim.list_extend(flags, { "-S", self.socket_path })
+  elseif self.socket_name and self.socket_name ~= "" then
+    vim.list_extend(flags, { "-L", self.socket_name })
+  end
+  if self.config_file and self.config_file ~= "" then
+    vim.list_extend(flags, { "-f", self.config_file })
+  end
+  return flags
+end
+
+---@param session_id? string
+---@return string[]
+function M:quiet_server_args(session_id)
+  if self.status ~= false then
+    return {}
+  end
+  local args = {
+    "set-option",
+    "-g",
+    "status",
+    "off",
+    ";",
+  }
+  if session_id and session_id ~= "" then
+    vim.list_extend(args, {
+      "set-option",
+      "-t",
+      session_id,
+      "status",
+      "off",
+      ";",
+    })
+  end
+  vim.list_extend(args, {
+    "set-option",
+    "-g",
+    "escape-time",
+    "0",
+    ";",
+    "set-option",
+    "-g",
+    "history-limit",
+    tostring(self.history_limit),
+  })
+  return args
 end
 
 ---@param args string[]
 ---@return string[]
 function M:command(args)
   local command = { self.binary }
-  if self.socket_path and self.socket_path ~= "" then
-    vim.list_extend(command, { "-S", self.socket_path })
-  elseif self.socket_name and self.socket_name ~= "" then
-    vim.list_extend(command, { "-L", self.socket_name })
-  end
+  vim.list_extend(command, self:server_flags())
   vim.list_extend(command, args)
   return command
 end
@@ -392,24 +505,81 @@ function M:select_window(window_id, callback)
 end
 
 ---Command that attaches a fresh client to `session_id`. `TMUX` is cleared so
----the client is a real client of the same server instead of a nested session.
+---the client is a real client of the target server instead of a nested session.
+---When `status = false`, daemon options (`status off`, `escape-time 0`,
+---`history-limit`) are applied atomically before the first frame is drawn.
 ---@param session_id string
 ---@return string[]
 function M:attach_command(session_id)
   local command = { "env", "-u", "TMUX", self.binary }
-  if self.socket_path and self.socket_path ~= "" then
-    vim.list_extend(command, { "-S", self.socket_path })
-  elseif self.socket_name and self.socket_name ~= "" then
-    vim.list_extend(command, { "-L", self.socket_name })
+  vim.list_extend(command, self:server_flags())
+  local quiet = self:quiet_server_args(session_id)
+  if #quiet > 0 then
+    vim.list_extend(command, quiet)
+    command[#command + 1] = ";"
   end
   vim.list_extend(command, { "attach-session", "-f", "ignore-size", "-t", session_id })
   return command
 end
 
+---Capture pane metadata and full ANSI scrollback in a single `tmux` round-trip.
+---@param target string Pane, window or session target (`%n`, `@n`, `$n`).
+---@param timeout_ms? number
+---@return CinderTerminal.Tmux.CapturedPane?
+function M:capture_pane(target, timeout_ms)
+  if not target or target == "" then
+    return nil
+  end
+  local command = self:command({
+    "display-message",
+    "-p",
+    "-t",
+    target,
+    CAPTURE_META_FORMAT,
+    ";",
+    "capture-pane",
+    "-p",
+    "-e",
+    "-S",
+    "-",
+    "-E",
+    "-",
+    "-t",
+    target,
+  })
+  if vim.system then
+    local ok, proc = pcall(vim.system, command, { text = true, timeout = timeout_ms or 1000 })
+    if not ok or not proc then
+      return nil
+    end
+    local done_ok, result = pcall(proc.wait, proc)
+    if not done_ok or not result or result.code ~= 0 then
+      return nil
+    end
+    return M.parse_captured_pane(result.stdout)
+  end
+  local out = vim.fn.system(command)
+  if vim.v.shell_error ~= 0 then
+    return nil
+  end
+  return M.parse_captured_pane(out)
+end
+
 ---@param session_id string
 ---@param callback fun(ok: boolean, session_id: string, error: string)
-function M:new_session(session_id, callback)
-  self:run({ "new-session", "-d", "-P", "-F", "#{session_id}", "-s", session_id }, function(ok, stdout, stderr)
+---@param cwd? string
+function M:new_session(session_id, callback, cwd)
+  local args = { "new-session", "-d", "-P", "-F", "#{session_id}" }
+  if type(cwd) == "string" and cwd ~= "" then
+    vim.list_extend(args, { "-c", cwd })
+  end
+  vim.list_extend(args, { "-s", session_id })
+  local quiet = self:quiet_server_args()
+  if #quiet > 0 then
+    args[#args + 1] = ";"
+    vim.list_extend(args, quiet)
+  end
+  self:run(args, function(ok, stdout, stderr)
     callback(ok, (stdout or ""):gsub("%s+$", ""), stderr ~= "" and stderr or stdout)
   end)
 end
@@ -433,8 +603,14 @@ end
 
 ---@param session_id string
 ---@param callback fun(ok: boolean, window_id: string, error: string)
-function M:new_window(session_id, callback)
-  self:run({ "new-window", "-d", "-P", "-F", "#{window_id}", "-t", session_id }, function(ok, stdout, stderr)
+---@param cwd? string
+function M:new_window(session_id, callback, cwd)
+  local args = { "new-window", "-d", "-P", "-F", "#{window_id}" }
+  if type(cwd) == "string" and cwd ~= "" then
+    vim.list_extend(args, { "-c", cwd })
+  end
+  vim.list_extend(args, { "-t", session_id })
+  self:run(args, function(ok, stdout, stderr)
     callback(ok, (stdout or ""):gsub("%s+$", ""), stderr ~= "" and stderr or stdout)
   end)
 end

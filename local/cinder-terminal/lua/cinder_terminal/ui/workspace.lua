@@ -59,6 +59,9 @@ function M.initial_state(opts)
       augroup = nil,
       terminal_title = "",
       mapped_buffers = {},
+      scrollback_buf = nil,
+      live_buf = nil,
+      swapping_scrollback = false,
     },
   }
 end
@@ -222,14 +225,21 @@ function M:setup_autocmds()
   api.nvim_create_autocmd("ModeChanged", {
     group = state.augroup,
     callback = function()
-      if not self:is_open() then
+      if not self:is_open() or state.swapping_scrollback then
         return
       end
       -- Track the pane's own mode, not the focus: the title has to keep
       -- saying `normal` after the cursor moves back to a list.
       local win = state.win.terminal
       if valid_win(win) and api.nvim_get_current_win() == win then
-        state.terminal_insert = api.nvim_get_mode().mode == "t"
+        local mode = api.nvim_get_mode().mode
+        local was_insert = state.terminal_insert
+        state.terminal_insert = mode == "t"
+        if was_insert and mode ~= "t" and state.focus == "terminal" then
+          self:enter_scrollback()
+        elseif mode == "t" and state.scrollback_buf and api.nvim_win_get_buf(win) == state.scrollback_buf then
+          self:exit_scrollback({ insert = true })
+        end
       end
       -- The terminal card title carries the mode and the hint row swaps
       -- between insert and normal keys, so both have to follow the mode.
@@ -365,6 +375,7 @@ function M:close()
     state.attach_timer = nil
   end
   pcall(vim.cmd.stopinsert)
+  self:clear_scrollback()
   for _, win in pairs({ state.win.terminal, state.win.help }) do
     if valid_win(win) then
       pcall(api.nvim_win_close, win, true)
@@ -439,6 +450,9 @@ function M:set_focus(kind, opts)
 
   if kind == "terminal" then
     state.terminal_insert = opts.insert ~= false
+    if state.terminal_insert then
+      self:exit_scrollback({ insert = false })
+    end
     if state.terminal_insert and vim.bo[api.nvim_win_get_buf(win)].buftype == "terminal" then
       self:enter_terminal_insert()
     end

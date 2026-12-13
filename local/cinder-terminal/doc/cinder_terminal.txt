@@ -149,12 +149,26 @@ as a `failed` row and explains itself in the hint row and in the terminal card.
 The workspace still opens, and `d` removes the row.
 
 tmux ~
-Every tmux session is a container, its windows are items. cinder-terminal
-keeps exactly one embedded client and moves it with:
+Every tmux session is a container, its windows are items. By default the
+provider runs its own clean daemon (`tmux -L cinder -f /dev/null`) with
+`status = false` (no bottom tmux status bar), `escape-time = 0` and a 50000-line
+history limit, so sessions survive quitting Neovim or an SSH disconnect without
+colliding with any outer tmux server.
+
+While typing, cinder-terminal keeps one live embedded client and moves it with:
 
 >
     tmux switch-client -c <client_tty> -t '<session>:@<window>'
 <
+
+When leaving Terminal-Job mode for normal mode (`<C-\>` or `<Esc><Esc>`), the
+pane captures the active pane's full ANSI history (`capture-pane -p -e -S -`)
+into a virtual |nvim_open_term()| buffer anchored to the current screen and
+cursor cell (unless the pane is on the alternate screen running a full-screen
+TUI such as `htop` or `less`). Multi-page visual selection (`v` with `<C-u>`,
+`<C-d>`, `gg`), `/` search and `y` yank therefore work across the entire tmux
+scrollback just like a `local` shell, and pressing `i` or `a` swaps the live
+client buffer straight back in.
 
 The current window of a tmux client is per client, so browsing the panels does
 not move other clients attached to the same session. The client tty is matched
@@ -176,16 +190,12 @@ library in the same repository.
 Requires the `tmux` binary. Without it the provider stays silent and the
 create menu stops offering tmux sessions.
 
-The session Neovim itself runs in is listed like any other, marked `current`.
-It cannot be attached: an embedded client inside its own session makes tmux
-resize that session to the client, which shrinks the pane hosting Neovim until
-the workspace collapses. Killing it (or the pane Neovim lives in) is refused as
-well; the help row explains both refusals.
-
 The embedded client always talks to the same server as the rest of the
-plugin: with `socket_path`/`socket_name` when configured, otherwise with the
-socket `$TMUX` points at. That makes the plugin work when Neovim itself runs
-inside tmux on a non-default socket (`tmux -L work`).
+plugin: `-L cinder -f /dev/null` by default, `socket_path`/`socket_name` when
+configured, or `$TMUX` when `socket_name = false`. Only when sharing the very
+server that hosts Neovim (`socket_name = false` inside tmux) is the hosting
+session marked `current` and protected against attaching or killing, avoiding a
+recursive resize loop.
 
 A client that dies without being asked to (server gone, socket mismatch, tmux
 killed the session under it) is restarted. After three attaches that die right
@@ -245,7 +255,16 @@ SETUP                                                  *cinder-terminal-setup*
                                                    first open (default true)
                         providers.tmux.enabled     default true
                         providers.tmux.tmux_binary default "tmux"
-                        providers.tmux.socket_name / socket_path
+                        providers.tmux.socket_name default "cinder" (`false`
+                                                   adopts `$TMUX`)
+                        providers.tmux.socket_path explicit socket path
+                        providers.tmux.status      default false (hides tmux
+                                                   bottom status bar)
+                        providers.tmux.config_file default "/dev/null" on named
+                                                   sockets (`false` uses
+                                                   `~/.tmux.conf`)
+                        providers.tmux.history_limit  default 50000
+                        providers.tmux.cwd         root for new sessions/windows
     highlights        per-group overrides, applied on every theme refresh:
                       `highlights = { overrides = { sidebar = { bg = "#343f44" } } }`.
                       The keys are the public group names of
