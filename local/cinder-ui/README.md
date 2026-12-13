@@ -64,7 +64,7 @@ app:set_footer("  j/k move  q quit  ")
 | `ui.list{ get | items, item_render, empty }` | 列表；`get()` 返回 `{ items, cursor, top, empty }` |
 | `ui.tree{ get | items }` | 展平后的树行；item = `{ text, depth, glyph, glyph_hl, hl }` 或 `{ segments }` |
 | `ui.validate(root)` | 构造期校验，见上 |
-| `ui.App.new{ width, height, border, zindex, focus, enter }` | `width/height <= 1` 视为屏幕比例 |
+| `ui.App.new{ width, height, row, col, border, zindex, focus, enter }` | `width/height <= 1` 视为屏幕比例，是不含边框的内部尺寸；`row/col` 缺省时浮窗连同边框居中 |
 | `app:open(root)` / `app:redraw()` | 打开/立即重绘（`open` 也会做校验） |
 | `app:invalidate()` | 合并重绘（`vim.schedule`） |
 | `app:focus(id, { redraw = false })` / `app:cycle(dir)` / `app:focusables()` | 焦点管理，`cycle` 跳过 `focusable = false` 的卡；`redraw = false` 只设 id，给随后同步重绘的调用方 |

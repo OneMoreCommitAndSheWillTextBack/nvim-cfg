@@ -1,18 +1,39 @@
 local view = require("cinder_workspace.view")
-local config = require("cinder_workspace.config")
 
 local M = {}
+
 local state = {
   configured = false,
   current_root = nil,
-  has_custom_base = false,
 }
 
-local function fail(message)
-  return nil, message
+local ATTACH_OPTS = { name = true, workspace = true }
+local DETACH_OPTS = { workspace = true }
+
+local function fail(message, ...)
+  return nil, message:format(...)
 end
 
-local function current_root()
+local function check_opts(operation, opts, allowed)
+  if opts == nil then
+    return {}
+  end
+  if type(opts) ~= "table" then
+    return fail("%s 的 opts 必须是 table", operation)
+  end
+  for key in pairs(opts) do
+    if not allowed[key] then
+      return fail("%s 不支持 opts.%s", operation, tostring(key))
+    end
+  end
+  return opts
+end
+
+-- attach/detach 的目标：指定名称的工作区，否则当前工作区。
+local function target_root(name)
+  if name ~= nil then
+    return view.locate(name)
+  end
   if not state.current_root then
     return fail("当前没有打开的工作区")
   end
@@ -23,15 +44,20 @@ end
 function M.setup(opts)
   if opts and opts.default_base ~= nil then
     view.set_default_base(opts.default_base)
-    config.set_default_registry_dir(opts.default_base)
-    state.has_custom_base = opts.default_base ~= nil
   end
-  if state.configured then
-    return M
+  if not state.configured then
+    require("cinder_workspace.commands").setup(M)
+    state.configured = true
   end
-  require("cinder_workspace.commands").setup(M)
-  state.configured = true
   return M
+end
+
+function M.base()
+  return view.base()
+end
+
+function M.list()
+  return view.list()
 end
 
 function M.new(name)
@@ -43,8 +69,8 @@ function M.new(name)
   return root
 end
 
-function M.open(root)
-  local snapshot, err = view.read(root)
+function M.open(name)
+  local snapshot, err = view.find(name)
   if not snapshot then
     return nil, err
   end
@@ -59,16 +85,28 @@ function M.current()
   return view.read(state.current_root)
 end
 
+---@param path? string
+---@param opts? { name?: string, workspace?: string }
 function M.attach(path, opts)
-  local root, err = current_root()
+  local checked, opts_err = check_opts("attach", opts, ATTACH_OPTS)
+  if not checked then
+    return nil, opts_err
+  end
+  local root, err = target_root(checked.workspace)
   if not root then
     return nil, err
   end
-  return view.attach(root, path, opts)
+  return view.attach(root, path, checked.name)
 end
 
-function M.detach(name)
-  local root, err = current_root()
+---@param name string
+---@param opts? { workspace?: string }
+function M.detach(name, opts)
+  local checked, opts_err = check_opts("detach", opts, DETACH_OPTS)
+  if not checked then
+    return nil, opts_err
+  end
+  local root, err = target_root(checked.workspace)
   if not root then
     return nil, err
   end
@@ -80,61 +118,15 @@ function M.close()
   return true
 end
 
-function M.export(path)
-  local root, err = current_root()
+function M.delete(name)
+  local root, err = view.delete(name)
   if not root then
     return nil, err
   end
-  local snapshot, read_err = view.read(root)
-  if not snapshot then
-    return nil, read_err
+  if state.current_root == root then
+    state.current_root = nil
   end
-  local folders, folders_err = view.validate_folders(snapshot.folders)
-  if not folders then
-    return nil, folders_err
-  end
-
-  if path == nil then
-    local env_ws = vim.env.CINDER_WORKSPACE
-    if type(env_ws) == "string" and env_ws ~= "" then
-      path = vim.fs.joinpath(env_ws, snapshot.name .. ".json")
-    elseif state.has_custom_base then
-      path = vim.fs.joinpath(view.get_default_base(), "snapshots", snapshot.name .. ".json")
-    end
-  end
-
-  local written, write_err = config.write(path, {
-    version = 1,
-    name = snapshot.name,
-    folders = folders,
-  })
-  if not written then
-    return nil, write_err
-  end
-
-  local recorded, rec_err = config.record_entry({
-    name = snapshot.name,
-    root = state.current_root,
-    snapshot = written,
-  })
-  if not recorded and rec_err then
-    vim.notify(rec_err, vim.log.levels.WARN)
-  end
-
-  return written
-end
-
-function M.import(path)
-  local document, err = config.read(path)
-  if not document then
-    return nil, err
-  end
-  local root, create_err = view.create(document.name, document.folders)
-  if not root then
-    return nil, create_err
-  end
-  state.current_root = root
-  return root
+  return true
 end
 
 return M

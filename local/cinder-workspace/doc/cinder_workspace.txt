@@ -5,94 +5,142 @@ Contents                                                         *cinder-workspa
 
     1. Overview                         |cinder-workspace-overview|
     2. Commands                         |cinder-workspace-commands|
-    3. Lua API                          |cinder-workspace-api|
-    4. Explorer integration             |cinder-workspace-explorer|
-    5. Environment                      |cinder-workspace-environment|
+    3. Manager                          |cinder-workspace-manager|
+    4. Lua API                          |cinder-workspace-api|
+    5. Explorer integration             |cinder-workspace-explorer|
+    6. Workspace base                   |cinder-workspace-base|
 
 ==============================================================================
 1. Overview                                               *cinder-workspace-overview*
 
-The plugin creates a persistent directory whose children are directory
-symlinks to independent projects:
+A workspace is a persistent, named directory under the workspace base whose
+children are symlinks to independent projects:
 
-    <workspace-base>/rtl-sim/
-    |- .cinder-workspace
-    |- rtl       -> /path/to/project/rtl
-    `- simulator -> /path/to/project/simulator
+    <workspace-base>/
+    |- rtl-sim/
+    |  |- .cinder-workspace
+    |  |- rtl       -> /path/to/project/rtl
+    |  `- simulator -> /path/to/project/simulator
+    `- ircx-fs/
+       `- ...
 
-The links on disk are the workspace state. Attach and detach take effect
-immediately. Closing Neovim does not remove the workspace directory or source
-directories.
+The disk holds the only state. The links in a workspace directory are its
+content, and the base directory is the list of workspaces: a workspace exists
+from the moment it is created and is gone once its directory is removed.
+There is no save step, no registry file and no snapshot to export or import.
 
-The first version supports POSIX directory symlinks. It does not change the
-current working directory, manage tabs or buffers, or delete source content.
+Attach and detach take effect immediately. Closing a workspace or Neovim never
+removes anything; only an explicit delete does, and it only ever removes
+symlinks, the marker file and the then-empty workspace directory.
+
+The first version supports POSIX symlinks. It does not change the current
+working directory, manage tabs or buffers, or touch source content.
 
 ==============================================================================
 2. Commands                                               *cinder-workspace-commands*
 
                                                         *:CinderWorkspace*
+:CinderWorkspace list
+        Open the workspace manager, see |cinder-workspace-manager|.
+
 :CinderWorkspace new {name}
-        Create an empty workspace under the configured workspace base and
-        select it.
+        Create an empty workspace under the workspace base and select it.
+        Fails without touching anything when {name} already exists there.
 
-:CinderWorkspace open {root}
-        Validate an existing workspace directory and select it.
+:CinderWorkspace open {name}
+        Select the existing workspace {name}. Completes workspace names.
+        Workspaces are addressed by name only, never by path.
 
-:CinderWorkspace attach [directory] [name]
+:CinderWorkspace delete {name}
+        Delete the workspace {name}: unlink its symlinks and marker, then
+        remove the directory. Refused, with nothing changed, when the
+        directory contains anything that is not a symlink. Link targets are
+        never touched. Completes workspace names. Not confirmed: typing the
+        name is the confirmation.
+
+:CinderWorkspace attach [path] [alias]
         Add a symlink to a directory or file in the selected workspace. When
-        directory is omitted, the current working directory is used. The name
-        defaults to the source basename.
+        [path] is omitted, the current working directory is used. The alias
+        defaults to the basename of [path].
 
-:CinderWorkspace detach {name}
-        Remove one symlink. The source directory is never removed.
+:CinderWorkspace detach {alias}
+        Remove one symlink from the selected workspace. Completes its
+        aliases. The link target is never removed.
 
 :CinderWorkspace close
-        Clear the selected workspace. The directory remains on disk.
+        Clear the selection. The directory remains on disk.
 
-:CinderWorkspace list
-        Display the selected workspace and its links.
-
-:CinderWorkspace export {path}
-        Write a JSON snapshot of the selected workspace.
-
-:CinderWorkspace import {path}
-        Create and select a workspace from a JSON snapshot. An existing root
-        is never overwritten.
+:CinderWorkspace current
+        Show the selected workspace and its links.
 
 ==============================================================================
-3. Lua API                                                   *cinder-workspace-api*
+3. Manager                                                 *cinder-workspace-manager*
+
+`:CinderWorkspace list` opens a floating manager built on cinder-ui, 80% of
+the editor wide and high. It shows a header line with the base and
+the current workspace, the Workspaces list, the Links of the workspace under
+the cursor, and a two-line status area with the result of the last operation.
+
+    <Tab> <S-Tab> 1 2   Switch between Workspaces and Links
+    j k <Down> <Up>     Move in the focused list (takes a count)
+    gg G                First / last row
+    <CR>                Open the workspace under the cursor, close the manager
+    n                   Prompt for a name and create a workspace
+    a                   Prompt for a path (default: cwd) and attach it
+    x                   Detach the link under the cursor (Links focused)
+    D                   Delete the workspace under the cursor, after confirming
+    c                   Close the current workspace
+    r                   Rescan the workspace base
+    ?                   Show every key in the status area
+    q <Esc>             Close the manager
+
+`a` and `x` act on the workspace under the cursor, which does not have to be
+the current one, and do not change the selection. `●` marks the current
+workspace; a link to a directory ends in `/`; `!` marks a link whose target no
+longer exists.
+
+==============================================================================
+4. Lua API                                                   *cinder-workspace-api*
 
     local workspace = require("cinder_workspace")
 
     workspace.new("rtl-sim")
     workspace.attach("~/project/rtl", { name = "rtl" })
-    workspace.current()
-    workspace.export("~/workspaces/rtl-sim.json")
+    workspace.attach("~/project/simulator")
+    workspace.close()
+
+    workspace.open("rtl-sim")
+    workspace.delete("rtl-sim")
 
 The module functions are:
 
-    setup()                         Register the command.
-    new(name)                       Create and select a workspace.
-    open(root)                      Validate and select an existing workspace.
-    current()                      Return a fresh workspace snapshot or nil.
-    attach(path, opts?)             Create a symlink in the current workspace.
-    detach(name)                    Remove a symlink from the current workspace.
-    close()                         Clear the current selection.
-    export(path)                    Write a JSON snapshot.
-    import(path)                    Create a workspace from a JSON snapshot.
+    setup(opts?)            Register the command. opts.default_base sets the
+                            workspace base, see |cinder-workspace-base|.
+    base()                  Return the resolved workspace base.
+    list()                  Return every workspace under the base as
+                            { name, root, folders }, sorted by name.
+    new(name)               Create and select a workspace; return its root.
+    open(name)              Select an existing workspace; return its root.
+    current()               Return a fresh { name, root, folders } of the
+                            selection, or nil without one.
+    attach(path?, opts?)    Create a symlink; return { name, path, type }.
+                            opts.name sets the alias.
+    detach(alias, opts?)    Remove a symlink; return true.
+    close()                 Clear the selection; return true.
+    delete(name)            Delete a workspace; return true. Clears the
+                            selection when it was the current workspace.
+
+attach() and detach() act on the current workspace. With
+`opts.workspace = name` they act on that workspace instead and leave the
+selection alone.
 
 On failure, operations return nil, err, where err is an actionable string.
-The core module does not call |vim.notify()|; command and UI entry points do.
-
-`new(name)` and `import(path)` never overwrite: if an object with that name
-already exists under CINDER_WORKSPACE (a valid workspace, a foreign directory or
-a plain file), they fail without touching it. To reopen an existing workspace use
-`open(root)`; to rebuild one, remove it by hand first.
+The core module does not call |vim.notify()|; the command and the manager do.
 
 ==============================================================================
-4. Explorer integration                                   *cinder-workspace-explorer*
+5. Explorer integration                                   *cinder-workspace-explorer*
 
-The configuration wrapper |config-explorer| selects the explorer root without
+The configuration wrapper `config.explorer` selects the explorer root without
 changing cwd:
 
     <Leader>e  workspace root, or LazyVim project root without a workspace
@@ -104,21 +152,27 @@ Both mappings call:
     require("config.explorer").open("cwd")
 
 The wrapper passes the selected root to Snacks.explorer and leaves explorer
-navigation, buffers and sessions to their existing plugins.
+navigation, buffers and sessions to their existing plugins. Its find_files()
+and grep() do the same for the Snacks pickers and follow the symlinks.
 
 ==============================================================================
-5. Environment                                           *cinder-workspace-environment*
+6. Workspace base                                           *cinder-workspace-base*
 
-For |cinder-workspace.new()| and |cinder-workspace.import()|:
+Every workspace lives at <workspace-base>/<name>. The base is resolved on each
+operation, first match wins:
 
-    CINDER_WORKSPACE
-        Non-empty absolute path to an existing accessible directory. An
-        invalid value is an error and does not fall back to the default
-        directory.
+    1. CINDER_WORKSPACE, when non-empty. It must be an absolute path to an
+       existing accessible directory; an invalid value is an error and does
+       not fall back. The plugin never creates it.
+    2. `default_base` passed to setup().
+    3. stdpath("state")/cinder-workspace
 
-When CINDER_WORKSPACE is unset or empty the base is /tmp/.cinder-workspace.
-That default is created with mode 0755 when missing and must be a directory
-when present. A base given by CINDER_WORKSPACE is never created.
+The last two are created with mode 0755 by the first `new` and must be
+directories when present. Listing, opening and deleting never create the base;
+a base that does not exist yet simply has no workspaces.
+
+Directories and files under the base without a valid `.cinder-workspace`
+marker are not workspaces: they are not listed and cannot be opened or deleted.
 
 ==============================================================================
 vim:tw=78:ts=8:sw=4:et:ft=help:norl:

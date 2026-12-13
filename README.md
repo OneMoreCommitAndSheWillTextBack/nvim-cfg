@@ -70,7 +70,7 @@ Copy `lua/config/local.lua.example` to `lua/config/local.lua` (ignored by Git) t
 | :--- | :--- |
 | `<leader>uI` / `:CinderIcons` | Open **Mason-style Icon Pack & Palette Manager** (`<CR>` apply, `i` cache, `I` cache+TTF, `y` copy Ghostty config) |
 | `<C-/>` / `<leader>ft` | Toggle `cinder-terminal` floating workspace (`<leader>tm` for tmux sessions) |
-| `<leader>Wo` / `:CinderWorkspace list` | Open / restore / create multi-repo workspaces (`<leader>Wa` attach CWD, `<leader>We` export) |
+| `<leader>Wo` / `:CinderWorkspace list` / dashboard `w` | Open the **Workspace Manager** (`<CR>` open, `n` new, `a` attach, `x` detach, `D` delete); `<leader>Wa` attaches the CWD to the current workspace |
 | `<leader>e` / `<leader>ff` / `<leader>sg` | Workspace-aware Explorer, Find Files & Live Grep (`follow = true` traverses workspace symlinks automatically) |
 | `<leader>cL` / `<leader>cV` | Run Verilator `make lint` asynchronously into Trouble/Quickfix (`<leader>cL`) or interactive terminal (`<leader>cV`) |
 | `<leader>as` / `<leader>ad` / `<leader>ap` | Toggle Minuet AI auto-trigger / Duet mode / select profile (requires `$MINUET_DEEPSEEK_API`) |

@@ -34,19 +34,31 @@ local function axis_size(v, total)
   return math.max(1, math.floor(v))
 end
 
+-- The border style the window is opened with.
+function App:_border()
+  local border = self.border
+  if border == nil and self.root and type(self.root.border) == "string" then
+    border = self.root.border
+  end
+  return border or "rounded"
+end
+
 function App:_dims()
   local cols, lines = vim.o.columns, vim.o.lines
   -- The command line is not usable space: a float must never cover it.
   local rows = math.max(1, lines - vim.o.cmdheight)
   local w = math.min(axis_size(self.width, cols), cols)
   local h = math.min(axis_size(self.height, rows), rows)
+  -- `row`/`col` place the border, which adds a cell on every side of `w` x `h`:
+  -- centre the whole box, not just its interior.
+  local frame = self:_border() == "none" and 0 or 2
   local row = self.opts.row
   if row == nil then
-    row = math.max(0, math.floor((lines - h) / 2))
+    row = math.max(0, math.floor((lines - h - frame) / 2))
   end
   local col = self.opts.col
   if col == nil then
-    col = math.max(0, math.floor((cols - w) / 2))
+    col = math.max(0, math.floor((cols - w - frame) / 2))
   end
   return w, h, row, col
 end
@@ -72,11 +84,7 @@ end
 
 function App:_open()
   local w, h, row, col = self:_dims()
-  local border = self.border
-  if border == nil and self.root and type(self.root.border) == "string" then
-    border = self.root.border
-  end
-  border = border or "rounded"
+  local border = self:_border()
 
   self.buf = vim.api.nvim_create_buf(false, true)
   vim.bo[self.buf].bufhidden = "wipe"

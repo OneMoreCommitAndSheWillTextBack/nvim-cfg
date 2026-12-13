@@ -2,6 +2,7 @@
 --   * `cinder-ui`        — card-based floating TUI library (lazy-loaded on demand)
 --   * `cinder-terminal`  — floating terminal & tmux workspace (lazy-loaded on cmd/keys)
 --   * `cinder-workspace` — symlink multi-project workspace manager + Snacks picker bridge
+--                          and dashboard entry
 
 local env = require("config.env")
 local cfg_root = vim.fn.stdpath("config")
@@ -73,14 +74,13 @@ return {
     dir = cfg_root .. "/local/cinder-workspace",
     name = "cinder-workspace.nvim",
     main = "cinder_workspace",
-    dependencies = { "folke/snacks.nvim" },
+    dependencies = { "cinder-ui.nvim" },
     event = "VeryLazy",
     cmd = { "CinderWorkspace" },
     keys = {
       { "<leader>Wo", "<cmd>CinderWorkspace list<cr>", desc = "Open / Manage Workspaces" },
       { "<leader>Wc", "<cmd>CinderWorkspace current<cr>", desc = "Current Workspace Info" },
       { "<leader>Wa", "<cmd>CinderWorkspace attach<cr>", desc = "Attach CWD to Workspace" },
-      { "<leader>We", "<cmd>CinderWorkspace export<cr>", desc = "Export Workspace Snapshot" },
       { "<leader>Wx", "<cmd>CinderWorkspace close<cr>", desc = "Close Active Workspace" },
     },
     opts = {
@@ -105,7 +105,16 @@ return {
   {
     "folke/snacks.nvim",
     optional = true,
-    opts = { explorer = {} },
+    opts = function(_, opts)
+      opts.explorer = opts.explorer or {}
+      -- Right below LazyVim's "Projects" entry.
+      table.insert(opts.dashboard.preset.keys, 4, {
+        icon = "󰉋 ",
+        key = "w",
+        desc = "Workspaces",
+        action = ":CinderWorkspace list",
+      })
+    end,
     keys = {
       {
         "<leader>e",

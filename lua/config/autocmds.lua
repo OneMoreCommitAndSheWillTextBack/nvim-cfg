@@ -1,13 +1,15 @@
 local uv = vim.uv or vim.loop
 
 -- Complement LazyVim's FocusGained/TermClose checktime with BufEnter and CursorHold,
--- skipping special nofile buffers (dashboard, lazy, floating UIs).
+-- skipping special nofile buffers (dashboard, lazy, floating UIs) and the command-line
+-- window: `:checktime` is an error there (E11), and its buffer is entered before it
+-- gets `buftype=nofile`, so the buftype check alone does not cover it.
 local checktime_group = vim.api.nvim_create_augroup("auto_read_external_files", { clear = true })
 
 vim.api.nvim_create_autocmd({ "BufEnter", "CursorHold", "CursorHoldI" }, {
   group = checktime_group,
   callback = function()
-    if vim.bo.buftype == "" then
+    if vim.bo.buftype == "" and vim.fn.getcmdwintype() == "" then
       vim.cmd("checktime")
     end
   end,

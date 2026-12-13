@@ -26,6 +26,12 @@ local cfg = vim.api.nvim_win_get_config(app.win)
 H.eq(cfg.width, math.min(40, vim.o.columns), "window width")
 H.eq(cfg.height, math.min(10, vim.o.lines), "window height")
 
+-- no row/col given: the float is centred together with its border
+local right = vim.o.columns - cfg.col - (cfg.width + 2)
+local bottom = vim.o.lines - cfg.row - (cfg.height + 2)
+H.ok(math.abs(cfg.col - right) <= 1, ("left/right margins balance: %d vs %d"):format(cfg.col, right))
+H.ok(math.abs(cfg.row - bottom) <= 1, ("top/bottom margins balance: %d vs %d"):format(cfg.row, bottom))
+
 local lines = vim.api.nvim_buf_get_lines(app.buf, 0, -1, false)
 H.eq(#lines, cfg.height, "one buffer line per canvas row")
 H.ok(lines[1]:find("Alpha", 1, true) ~= nil, "card title in buffer: " .. lines[1])

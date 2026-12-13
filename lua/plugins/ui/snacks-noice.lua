@@ -1,4 +1,4 @@
--- UI polish for `snacks.nvim` (dashboard header + picker indent guide bg) and `noice.nvim`.
+-- UI polish for `snacks.nvim` (dashboard header/entries + picker indent guide bg) and `noice.nvim`.
 
 return {
   {
@@ -31,21 +31,20 @@ return {
         callback = fix_picker_tree_bg,
       })
     end,
-    opts = {
-      dashboard = {
-        enabled = true,
-        preset = {
-          header = "██╗   ██╗███████╗ ██████╗ ██████╗ ██████╗ ███████╗\n"
-            .. "██║   ██║██╔════╝██╔════╝██╔═══██╗██╔══██╗██╔════╝\n"
-            .. "██║   ██║███████╗██║     ██║   ██║██║  ██║█████╗  \n"
-            .. "╚██╗ ██╔╝╚════██║██║     ██║   ██║██║  ██║██╔══╝  \n"
-            .. " ╚████╔╝ ███████║╚██████╗╚██████╔╝██████╔╝███████╗\n"
-            .. "  ╚═══╝  ╚══════╝ ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝",
-        },
-        formats = {
-          header = { align = "center" },
-        },
-      },
-    },
+    opts = function(_, opts)
+      local dashboard = opts.dashboard
+      dashboard.enabled = true
+      dashboard.preset.header = "██╗   ██╗███████╗ ██████╗ ██████╗ ██████╗ ███████╗\n"
+        .. "██║   ██║██╔════╝██╔════╝██╔═══██╗██╔══██╗██╔════╝\n"
+        .. "██║   ██║███████╗██║     ██║   ██║██║  ██║█████╗  \n"
+        .. "╚██╗ ██╔╝╚════██║██║     ██║   ██║██║  ██║██╔══╝  \n"
+        .. " ╚████╔╝ ███████║╚██████╗╚██████╔╝██████╔╝███████╗\n"
+        .. "  ╚═══╝  ╚══════╝ ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝"
+      dashboard.formats = vim.tbl_deep_extend("force", dashboard.formats or {}, { header = { align = "center" } })
+      -- No "Recent Files" entry; `<leader>fr` still opens that picker.
+      dashboard.preset.keys = vim.tbl_filter(function(item)
+        return item.key ~= "r"
+      end, dashboard.preset.keys)
+    end,
   },
 }

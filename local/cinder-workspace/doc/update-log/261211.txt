@@ -1,0 +1,7 @@
+1.base 已经是持久目录，目录本身就是保存：删掉 export/import、JSON 快照和 workspace-list.txt，清单改为直接扫描 base
+2.open 只认工作区名称（带补全），不再接受路径；base 之外的目录不是工作区
+3.新增 delete：只 unlink 链接和 marker 再 rmdir，目录里有非链接内容就整体拒绝
+4.list 的 Snacks 选单换成 cinder-ui 的管理器（参考 cinder-icons），可以直接 new/attach/detach/delete
+5.默认 base 由 /tmp/.cinder-workspace 改为 stdpath("state")/cinder-workspace
+6.管理器原先照搬 cinder-icons 的全屏布局，内容只有几行，显得头重脚轻：去掉 Inspector 和带边框的 Activity Log，改成左 Workspaces 右 Links 的主从布局，上面一行 Base/Current，下面两行状态区，浮窗按内容定尺寸
+7.管理器浮窗不再按内容定尺寸，改为固定占编辑器宽高的 80%（宽度不小于 footer）；Workspaces/Links 按 2:3 分宽
