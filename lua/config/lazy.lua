@@ -51,7 +51,10 @@ require("lazy").setup({
     url_format = env.net.github_url_format,
   },
   install = {
-    colorscheme = { env.ui.colorscheme, "everforest", "habamax" },
+    colorscheme = { env.ui.colorscheme, "monokai-pro", "everforest", "habamax" },
+  },
+  ui = {
+    border = "rounded",
   },
   checker = {
     -- Keep automatic update checks opt-in on secondary machines; run `:Lazy check`

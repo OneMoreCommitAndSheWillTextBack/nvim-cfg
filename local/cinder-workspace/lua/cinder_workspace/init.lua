@@ -85,6 +85,15 @@ function M.current()
   return view.read(state.current_root)
 end
 
+---O(1) zero-I/O accessor for statuslines and UI indicators.
+---@return string?
+function M.current_name()
+  if not state.current_root then
+    return nil
+  end
+  return vim.fs.basename(state.current_root)
+end
+
 ---@param path? string
 ---@param opts? { name?: string, workspace?: string }
 function M.attach(path, opts)

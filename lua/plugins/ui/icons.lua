@@ -11,9 +11,9 @@ return {
     main = "cinder_icons",
     dependencies = {
       "nvim-mini/mini.icons",
-      "cinder-ui.nvim",
+      { "cinder-ui.nvim", lazy = true },
     },
-    event = "VeryLazy",
+    event = "UIEnter",
     cmd = { "CinderIcons" },
     keys = {
       { "<leader>uI", "<cmd>CinderIcons<cr>", desc = "Icon Pack & Palette Manager" },

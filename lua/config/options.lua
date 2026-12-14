@@ -19,3 +19,7 @@ vim.opt.mouse = ""
 
 -- Native popupmenu behavior (used by command-line / Snacks input dir completion).
 vim.opt.completeopt = { "menuone", "noinsert", "noselect" }
+
+-- Keep popups and floats opaque so rounded borders blend cleanly without grey haze.
+vim.opt.pumblend = 0
+vim.opt.winblend = 0

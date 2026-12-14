@@ -21,6 +21,7 @@
 
 ---@class CinderConfig.Env.UI
 ---@field colorscheme string
+---@field monokai_filter? string
 ---@field icons CinderConfig.Env.Icons
 
 ---@class CinderConfig.Env.Net
@@ -194,7 +195,8 @@ local defaults = {
     workspace_base = non_empty(vim.env.CINDER_WORKSPACE) or (vim.fn.stdpath("state") .. "/cinder-workspace"),
   },
   ui = {
-    colorscheme = "monokai_pro",
+    colorscheme = "monokai-pro-ristretto",
+    monokai_filter = "ristretto",
     icons = {
       -- Can be overridden per SSH session via `LC_NVIM_ICONS=nerd` when connecting
       -- from a terminal without custom icon fonts installed.

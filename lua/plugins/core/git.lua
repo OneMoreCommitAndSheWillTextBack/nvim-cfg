@@ -14,4 +14,13 @@ return {
       },
     },
   },
+  {
+    "lewis6991/gitsigns.nvim",
+    optional = true,
+    opts = {
+      preview_config = {
+        border = "rounded",
+      },
+    },
+  },
 }

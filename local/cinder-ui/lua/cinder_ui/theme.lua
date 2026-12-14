@@ -17,6 +17,8 @@ local variant_cache = {}
 -- Monotonic, never reset: every derived group keeps its own name for the whole
 -- session, so two variants can never end up sharing one `nvim_set_hl` target.
 local variant_seq = 0
+local saved_opts = nil
+local autocmd_registered = false
 
 local function resolve(name)
   if not name then
@@ -80,7 +82,10 @@ local function mix(from, to, ratio)
 end
 
 function M.setup(o)
-  o = o or {}
+  if o ~= nil then
+    saved_opts = o
+  end
+  o = o or saved_opts or {}
   local hl = o.hl or {}
   variant_cache = {}
 
@@ -89,6 +94,7 @@ function M.setup(o)
   local focus_fg = (hl[M.border_focused] or {}).fg or resolve("Function").fg or "#89b4fa"
   local normal_fg = (hl[M.title] or {}).fg or resolve("NormalFloat").fg or resolve("Normal").fg or "#cdd6f4"
   local dim_fg = (hl[M.dim] or {}).fg or resolve("Comment").fg or "#6c7086"
+  local tag_fg = (hl[M.tag] or {}).fg or resolve("Special").fg or resolve("DiagnosticWarn").fg or "#f9e2af"
 
   -- An unfocused card only wears a selection bar when the theme actually has a
   -- cursor background to fade towards the float background; nothing loud is
@@ -102,9 +108,9 @@ function M.setup(o)
     [M.border_focused] = { fg = focus_fg },
     [M.title] = { fg = normal_fg, bold = true },
     [M.title_inactive] = { fg = dim_fg },
-    [M.tag] = { fg = "#f9e2af", bold = true },
+    [M.tag] = { fg = tag_fg, bold = true },
     [M.cursor] = { bg = cursor_bg },
-    [M.dim] = { fg = "#6c7086" },
+    [M.dim] = { fg = dim_fg },
     [M.scrollbar] = { fg = focus_fg },
   }
   if inactive_cursor_bg ~= nil or hl[M.cursor_inactive] ~= nil then
@@ -120,6 +126,16 @@ function M.setup(o)
     end
     merged.default = true
     vim.api.nvim_set_hl(0, name, merged)
+  end
+
+  if not autocmd_registered then
+    autocmd_registered = true
+    vim.api.nvim_create_autocmd("ColorScheme", {
+      group = vim.api.nvim_create_augroup("CinderUiThemeRefresh", { clear = true }),
+      callback = function()
+        M.setup()
+      end,
+    })
   end
 end
 

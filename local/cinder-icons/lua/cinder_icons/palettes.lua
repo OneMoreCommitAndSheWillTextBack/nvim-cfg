@@ -140,7 +140,14 @@ local function derive_from_colorscheme()
   local cs = (vim.g.colors_name or ""):lower()
   if cs:find("ristretto", 1, true) then
     return M.PALETTES.ristretto.colors
+  elseif cs:find("classic", 1, true) then
+    return M.PALETTES.classic.colors
   elseif cs:find("monokai", 1, true) then
+    local ok, mp = pcall(require, "monokai-pro")
+    local cfg = ok and type(mp.get_config) == "function" and mp.get_config() or nil
+    if cfg and cfg.filter == "classic" then
+      return M.PALETTES.classic.colors
+    end
     return M.PALETTES.ristretto.colors
   elseif cs:find("everforest", 1, true) then
     return M.PALETTES.everforest.colors

@@ -109,7 +109,7 @@ return {
       opts.explorer = opts.explorer or {}
       -- Right below LazyVim's "Projects" entry.
       table.insert(opts.dashboard.preset.keys, 4, {
-        icon = "󰉋 ",
+        icon = env.ui.icons.pack == "ascii" and "[W] " or "󰉋 ",
         key = "w",
         desc = "Workspaces",
         action = ":CinderWorkspace list",

@@ -1,10 +1,13 @@
--- UI polish for `snacks.nvim` (dashboard header/entries + picker indent guide bg) and `noice.nvim`.
+-- UI polish for `snacks.nvim` (dashboard, rounded scope chunks, picker tree bg) and `noice.nvim`.
 
 return {
   {
     "folke/noice.nvim",
     optional = true,
     opts = {
+      presets = {
+        lsp_doc_border = true,
+      },
       views = {
         popupmenu = {
           border = {
@@ -45,6 +48,40 @@ return {
       dashboard.preset.keys = vim.tbl_filter(function(item)
         return item.key ~= "r"
       end, dashboard.preset.keys)
+
+      -- Rounded innermost scope chunk matching `cinder-ui` card geometry; disable animation over SSH.
+      opts.indent = vim.tbl_deep_extend("force", opts.indent or {}, {
+        enabled = true,
+        indent = {
+          char = "│",
+          hl = "SnacksIndent",
+        },
+        animate = {
+          enabled = vim.env.SSH_CONNECTION == nil,
+          style = "out",
+          duration = {
+            step = 12,
+            total = 140,
+          },
+        },
+        scope = {
+          enabled = true,
+          char = "│",
+          hl = "SnacksIndentScope",
+        },
+        chunk = {
+          enabled = true,
+          only_current = true,
+          hl = "SnacksIndentChunk",
+          char = {
+            corner_top = "╭",
+            corner_bottom = "╰",
+            horizontal = "─",
+            vertical = "│",
+            arrow = "─",
+          },
+        },
+      })
     end,
   },
 }

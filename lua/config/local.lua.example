@@ -20,7 +20,8 @@ return {
 
   -- Visual & icon preferences for this machine:
   -- ui = {
-  --   colorscheme = "monokai_pro", -- "monokai_pro" | "everforest" | "gruvbox" | "nord" | "blue"
+  --   colorscheme = "monokai-pro-ristretto", -- "monokai-pro-ristretto" | "monokai-pro" | "everforest" | "gruvbox" | "nord" | "blue"
+  --   monokai_filter = "ristretto",          -- "ristretto" | "pro" | "classic" | "octagon" | "machine" | "spectrum" | "light"
   --   icons = {
   --     pack = "seti",             -- "nerd" | "seti" | "nonicons" | "codicons" | "ascii"
   --     palette = "ristretto",     -- "ristretto" | "classic" | "everforest" | "gruvbox" | "nord" | "auto"

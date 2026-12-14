@@ -26,6 +26,9 @@ return {
     optional = true,
     opts = {
       ensure_installed = packages,
+      ui = {
+        border = "rounded",
+      },
     },
   },
 }
