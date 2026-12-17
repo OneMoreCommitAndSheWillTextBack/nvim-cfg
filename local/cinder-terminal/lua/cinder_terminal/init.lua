@@ -1,8 +1,8 @@
 ---@class CinderTerminal
 ---cinder-terminal.nvim public API.
 ---
----One floating workspace with a containers panel, an items panel and a terminal
----panel. Providers supply the data: `local` owns Neovim pty sessions, `tmux`
+---One terminal pane in a floating manager or a right split.
+---Providers supply the data: `local` owns Neovim pty sessions, `tmux`
 ---owns tmux sessions and windows driven by a single embedded client.
 local highlights = require("cinder_terminal.highlights")
 local providers = require("cinder_terminal.providers")
@@ -24,6 +24,7 @@ M.highlight_groups = M.highlights
 ---@field width? number Floating workspace width, relative to the editor.
 ---@field height? number Floating workspace height, relative to the editor.
 ---@field left_ratio? number Width ratio of the left column.
+---@field sidebar_width? number Editor width ratio for the native right split (default 0.4).
 ---@field border? string Floating border style.
 ---@field refresh_interval? number tmux poll interval in milliseconds; 0 disables it.
 ---@field confirm? boolean Ask before killing containers or terminals.
@@ -102,6 +103,10 @@ local function build_providers(options)
       socket_path = socket_path,
       status = tmux_opts.status,
       config_file = tmux_opts.config_file,
+      ignore_size = tmux_opts.ignore_size,
+      default_terminal = tmux_opts.default_terminal,
+      truecolor = tmux_opts.truecolor,
+      utf8 = tmux_opts.utf8,
       history_limit = tmux_opts.history_limit,
       cwd = tmux_opts.cwd or options.cwd,
       root_markers = tmux_opts.root_markers or options.root_markers,
@@ -161,6 +166,18 @@ local function define_commands()
         M.toggle()
       end,
       "Toggle the terminal workspace",
+    },
+    CinderTerminalSidebar = {
+      function()
+        M.toggle("right")
+      end,
+      "Toggle the selected terminal in a right split",
+    },
+    CinderTerminalFloat = {
+      function()
+        M.toggle("float")
+      end,
+      "Toggle the floating terminal manager",
     },
     CinderTerminalFocus = {
       function()
@@ -238,6 +255,9 @@ function M.setup(opts)
   local workspace = UI.new(vim.tbl_extend("force", options, { groups = highlights.groups }))
   local providers = build_providers(options)
   for _, item in ipairs(providers) do
+    item.pane_size = function()
+      return workspace:pane_size()
+    end
     item.on_buffer = function(buf)
       workspace:map_terminal_buffer(buf)
     end
@@ -291,7 +311,7 @@ function M.open(cwd)
       failure = local_provider:start_error(session)
     end
   end
-  workspace:open()
+  workspace:open(cwd == "right" and "right" or nil, workspace.state.pending_item and "terminal" or nil)
   if failure then
     workspace:notify_failure(failure, "could not start the shell")
   end
@@ -300,35 +320,29 @@ end
 
 function M.open_tmux()
   local workspace = ui()
-  workspace:open()
+  workspace:open("float", "containers")
   workspace:select_provider("tmux")
-  workspace:set_focus("containers")
   return M
 end
 
-function M.toggle()
-  ui():toggle()
+---@param layout? "float"|"right" No argument toggles the last layout.
+function M.toggle(layout)
+  ui():toggle(layout)
   return M
 end
 
 function M.focus()
-  local workspace = ui()
-  workspace:open()
-  workspace:set_focus("terminal", { insert = true })
+  ui():open(nil, "terminal")
   return M
 end
 
 function M.focus_sidebar()
-  local workspace = ui()
-  workspace:open()
-  workspace:set_focus("items")
+  ui():open("float", "items")
   return M
 end
 
 function M.select()
-  local workspace = ui()
-  workspace:open()
-  workspace:set_focus("containers")
+  ui():open("float", "containers")
   return M
 end
 

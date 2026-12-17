@@ -305,13 +305,17 @@ function M:restart(session_id, window_id, cb)
   local generation = client.generation
 
   local buf = self:ensure_buffer()
+  local size = type(self.pane_size) == "function" and self.pane_size() or nil
   local job, failure
   api.nvim_buf_call(buf, function()
     -- `jobstart` with `term = true` is the non-deprecated spelling of
     -- `termopen` (0.12): the job is attached to the buffer the call runs in and
-    -- `on_exit` keeps its signature.
-    local ok, result = pcall(vim.fn.jobstart, self.tmux:attach_command(session_id), {
+    -- `on_exit` keeps its signature. Passing explicit `width`/`height` avoids
+    -- Neovim's `columns x 5` fallback for undisplayed buffers.
+    local job_opts = {
       term = true,
+      width = size and size.width or nil,
+      height = size and size.height or nil,
       on_exit = function(_, code, event)
         -- `event` is the string "exit" for plain jobs and the collected output
         -- lines for a pty; `exit_reason` accepts either shape.
@@ -329,7 +333,8 @@ function M:restart(session_id, window_id, cb)
           end
         end)
       end,
-    })
+    }
+    local ok, result = pcall(vim.fn.jobstart, self.tmux:attach_command(session_id), job_opts)
     if ok then
       job = result
     else
@@ -524,7 +529,12 @@ function M:capture_scrollback(node)
     return nil
   end
   local captured = self.tmux:capture_pane(target)
-  if not captured or captured.alternate_on then
+  if
+    not captured
+    or captured.alternate_on
+    or captured.mouse_any
+    or (captured.keypad_cursor and captured.cursor_visible == false)
+  then
     return nil
   end
   return captured
@@ -561,13 +571,14 @@ function M:create_container(cb)
       end
       value = value .. "-" .. index
     end
+    local size = type(self.pane_size) == "function" and self.pane_size() or nil
     self.tmux:new_session(value, function(ok, session_id, error)
       if not ok then
         cb(false, nil, error)
         return
       end
       cb(true, "tmux:" .. session_id)
-    end, cwd)
+    end, cwd, size)
   end)
 end
 

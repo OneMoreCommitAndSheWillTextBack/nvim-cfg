@@ -272,11 +272,13 @@ function M:render()
     return
   end
   local state = self.state
-  state.metrics = self:dimensions()
-  self:sync_scroll()
-  state.app:focus(state.focus, { redraw = false })
-  state.app:open(self:build_tree())
-  self:sync_terminal_window()
+  if state.app then
+    state.metrics = self:dimensions()
+    self:sync_scroll()
+    state.app:focus(state.focus, { redraw = false })
+    state.app:open(self:build_tree())
+    self:sync_terminal_window()
+  end
   self:render_terminal()
 end
 
@@ -285,6 +287,10 @@ end
 ---else (or nil) is an ordinary notice.
 function M:notify(text, level)
   if not text or text == "" then
+    return
+  end
+  if self:is_open() and not self.state.app then
+    vim.notify(text, level == "error" and vim.log.levels.ERROR or vim.log.levels.INFO)
     return
   end
   self.state.message = text

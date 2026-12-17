@@ -73,7 +73,6 @@ function M:release_buffer(buf)
   if shown ~= buf and not paired_scrollback then
     return
   end
-  self:clear_scrollback()
   self:show_hint({ "" })
 end
 

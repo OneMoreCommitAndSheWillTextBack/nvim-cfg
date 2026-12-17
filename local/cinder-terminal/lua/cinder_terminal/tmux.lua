@@ -27,6 +27,9 @@
 ---@field pane_width number
 ---@field pane_height number
 ---@field history_size number
+---@field mouse_any? boolean
+---@field keypad_cursor? boolean
+---@field cursor_visible? boolean
 ---@field lines string[] ANSI-styled lines from the top of history to the bottom of the pane.
 
 ---@class CinderTerminal.Tmux
@@ -34,6 +37,8 @@
 ---kept in pure functions so it can be tested without a running server.
 local M = {}
 M.__index = M
+
+local uv = vim.uv or vim.loop
 
 local CAPTURE_META_PREFIX = "__CINDER_PANE__"
 local CAPTURE_META_FORMAT = table.concat({
@@ -44,6 +49,9 @@ local CAPTURE_META_FORMAT = table.concat({
   "#{pane_width}",
   "#{pane_height}",
   "#{history_size}",
+  "#{mouse_any_flag}",
+  "#{keypad_cursor_flag}",
+  "#{cursor_flag}",
 }, "\t")
 
 local SESSION_FORMAT = table.concat({
@@ -196,6 +204,9 @@ function M.parse_captured_pane(text)
     pane_width = number(fields[5], 80),
     pane_height = number(fields[6], 24),
     history_size = number(fields[7], 0),
+    mouse_any = fields[8] ~= nil and bool(fields[8]) or false,
+    keypad_cursor = fields[9] ~= nil and bool(fields[9]) or false,
+    cursor_visible = fields[10] == nil or fields[10] == "" or bool(fields[10]),
     lines = lines,
   }
 end
@@ -236,6 +247,86 @@ function M.session_from_env()
   return "$" .. id
 end
 
+local cached_default_terminal
+
+---Check whether `term` exists in local terminfo directories (both standard
+---`t/tmux-256color` Linux layout and `74/tmux-256color` macOS hex layout) or
+---via `infocmp`, so minimal remote servers without `ncurses-term` never receive
+---an unknown `$TERM`.
+---@param term string
+---@param dirs? string[]
+---@param allow_infocmp? boolean
+---@return boolean
+function M.has_terminfo(term, dirs, allow_infocmp)
+  if type(term) ~= "string" or term == "" then
+    return false
+  end
+  local first = term:sub(1, 1)
+  local hex = string.format("%02x", first:byte())
+  local search = dirs
+  if not search then
+    search = {}
+    local function add(p)
+      if type(p) == "string" and p ~= "" then
+        search[#search + 1] = p
+      end
+    end
+    add(vim.env.TERMINFO)
+    if vim.env.HOME and vim.env.HOME ~= "" then
+      add(vim.env.HOME .. "/.terminfo")
+      add(vim.env.HOME .. "/.nix-profile/share/terminfo")
+    end
+    if type(vim.env.TERMINFO_DIRS) == "string" and vim.env.TERMINFO_DIRS ~= "" then
+      for _, d in ipairs(vim.split(vim.env.TERMINFO_DIRS, ":", { plain = true, trimempty = true })) do
+        add(d)
+      end
+    end
+    for _, d in ipairs({
+      "/etc/terminfo",
+      "/lib/terminfo",
+      "/usr/share/terminfo",
+      "/usr/local/share/terminfo",
+      "/opt/homebrew/share/terminfo",
+      "/nix/var/nix/profiles/default/share/terminfo",
+    }) do
+      add(d)
+    end
+  end
+
+  for _, base in ipairs(search) do
+    if uv.fs_stat(base .. "/" .. first .. "/" .. term) or uv.fs_stat(base .. "/" .. hex .. "/" .. term) then
+      return true
+    end
+  end
+
+  if allow_infocmp ~= false and dirs == nil and vim.fn.executable("infocmp") == 1 then
+    vim.fn.system({ "infocmp", term })
+    return vim.v.shell_error == 0
+  end
+  return false
+end
+
+---Resolve the richest portable `default-terminal` supported on this machine:
+---`tmux-256color` (256-color + italics) -> `screen-256color` -> `screen`.
+---@param explicit? string
+---@return string
+function M.resolve_default_terminal(explicit)
+  if type(explicit) == "string" and explicit ~= "" then
+    return explicit
+  end
+  if cached_default_terminal then
+    return cached_default_terminal
+  end
+  if M.has_terminfo("tmux-256color") then
+    cached_default_terminal = "tmux-256color"
+  elseif M.has_terminfo("screen-256color") then
+    cached_default_terminal = "screen-256color"
+  else
+    cached_default_terminal = "screen"
+  end
+  return cached_default_terminal
+end
+
 ---@param opts? table
 ---@return CinderTerminal.Tmux
 function M.new(opts)
@@ -251,6 +342,14 @@ function M.new(opts)
   elseif config_file == false then
     config_file = nil
   end
+  -- An isolated socket (`-L cinder`) is owned by Neovim, so its windows must
+  -- track the embedded client's size (`ignore_size = false`); sharing an outer
+  -- server defaults to `ignore_size = true` so browsing does not shrink external
+  -- terminal windows attached to the same session.
+  local ignore_size = opts.ignore_size
+  if ignore_size == nil then
+    ignore_size = (socket_name == nil or socket_name == "")
+  end
   return setmetatable({
     binary = opts.tmux_binary or "tmux",
     socket_name = socket_name,
@@ -259,13 +358,32 @@ function M.new(opts)
     socket_path = socket_path,
     config_file = config_file,
     status = opts.status,
+    utf8 = opts.utf8 ~= false,
+    ignore_size = ignore_size,
+    default_terminal = opts.default_terminal,
+    truecolor = opts.truecolor,
     history_limit = tonumber(opts.history_limit) or 50000,
   }, M)
+end
+
+---@return boolean
+function M:truecolor_enabled()
+  if self.truecolor ~= nil then
+    return self.truecolor == true
+  end
+  local ct = (vim.env.COLORTERM or ""):lower()
+  if ct == "truecolor" or ct == "24bit" then
+    return true
+  end
+  return vim.o.termguicolors == true
 end
 
 ---@return string[]
 function M:server_flags()
   local flags = {}
+  if self.utf8 then
+    flags[#flags + 1] = "-u"
+  end
   if self.socket_path and self.socket_path ~= "" then
     vim.list_extend(flags, { "-S", self.socket_path })
   elseif self.socket_name and self.socket_name ~= "" then
@@ -280,37 +398,51 @@ end
 ---@param session_id? string
 ---@return string[]
 function M:quiet_server_args(session_id)
-  if self.status ~= false then
+  if self.status ~= false and self.config_file ~= "/dev/null" then
     return {}
   end
-  local args = {
-    "set-option",
-    "-g",
-    "status",
-    "off",
-    ";",
-  }
-  if session_id and session_id ~= "" then
-    vim.list_extend(args, {
-      "set-option",
-      "-t",
-      session_id,
-      "status",
-      "off",
-      ";",
-    })
+  local args = {}
+  local function append(cmd)
+    if #args > 0 then
+      args[#args + 1] = ";"
+    end
+    vim.list_extend(args, cmd)
   end
-  vim.list_extend(args, {
-    "set-option",
-    "-g",
-    "escape-time",
-    "0",
-    ";",
-    "set-option",
-    "-g",
-    "history-limit",
-    tostring(self.history_limit),
-  })
+
+  if self.config_file == "/dev/null" then
+    -- `-f /dev/null` otherwise leaves `default-terminal = screen` without RGB/Tc,
+    -- downgrading modern TUIs (such as `omp`) to 16-color non-italic mode.
+    -- `-q` keeps every option forward/backward compatible across tmux 2.x–3.5+.
+    append({ "set-option", "-sq", "default-terminal", M.resolve_default_terminal(self.default_terminal) })
+    append({ "set-option", "-sq", "terminal-overrides", ",*256col*:Tc,xterm*:Tc" })
+    append({
+      "set-option",
+      "-sq",
+      "terminal-features",
+      "xterm*:clipboard:ccolour:cstyle:focus:title:RGB,*256col*:RGB",
+    })
+    append({ "set-option", "-sq", "focus-events", "on" })
+  end
+
+  if self:truecolor_enabled() then
+    -- SSH daemons typically drop `COLORTERM`; mirror Neovim's `local` terminal
+    -- behavior by publishing `COLORTERM=truecolor` into the tmux server env.
+    append({ "set-environment", "-g", "COLORTERM", "truecolor" })
+  end
+
+  if not self.ignore_size then
+    append({ "set-window-option", "-gq", "window-size", "latest" })
+  end
+
+  if self.status == false then
+    append({ "set-option", "-g", "status", "off" })
+    if session_id and session_id ~= "" then
+      append({ "set-option", "-t", session_id, "status", "off" })
+    end
+    append({ "set-option", "-sq", "escape-time", "0" })
+    append({ "set-option", "-gq", "history-limit", tostring(self.history_limit) })
+  end
+
   return args
 end
 
@@ -506,19 +638,29 @@ end
 
 ---Command that attaches a fresh client to `session_id`. `TMUX` is cleared so
 ---the client is a real client of the target server instead of a nested session.
----When `status = false`, daemon options (`status off`, `escape-time 0`,
----`history-limit`) are applied atomically before the first frame is drawn.
+---When `status = false` or `-f /dev/null` is active, daemon options (`status off`,
+---`default-terminal`, `Tc`/`RGB`, `COLORTERM`, `escape-time 0`, `history-limit`)
+---are applied atomically before the first frame is drawn.
 ---@param session_id string
 ---@return string[]
 function M:attach_command(session_id)
-  local command = { "env", "-u", "TMUX", self.binary }
+  local command = { "env", "-u", "TMUX" }
+  if self:truecolor_enabled() then
+    command[#command + 1] = "COLORTERM=truecolor"
+  end
+  command[#command + 1] = self.binary
   vim.list_extend(command, self:server_flags())
   local quiet = self:quiet_server_args(session_id)
   if #quiet > 0 then
     vim.list_extend(command, quiet)
     command[#command + 1] = ";"
   end
-  vim.list_extend(command, { "attach-session", "-f", "ignore-size", "-t", session_id })
+  local attach = { "attach-session" }
+  if self.ignore_size then
+    vim.list_extend(attach, { "-f", "ignore-size" })
+  end
+  vim.list_extend(attach, { "-t", session_id })
+  vim.list_extend(command, attach)
   return command
 end
 
@@ -568,17 +710,26 @@ end
 ---@param session_id string
 ---@param callback fun(ok: boolean, session_id: string, error: string)
 ---@param cwd? string
-function M:new_session(session_id, callback, cwd)
-  local args = { "new-session", "-d", "-P", "-F", "#{session_id}" }
+---@param size? { width?: number, height?: number }
+function M:new_session(session_id, callback, cwd, size)
+  local args = {}
+  local quiet = self:quiet_server_args()
+  if #quiet > 0 then
+    -- Apply `default-terminal`, `COLORTERM` and `status off` BEFORE `new-session`
+    -- spawns window 0's shell; running them after `new-session` would leave the
+    -- initial window with `TERM=screen` and no `COLORTERM`.
+    vim.list_extend(args, { "start-server", ";" })
+    vim.list_extend(args, quiet)
+    args[#args + 1] = ";"
+  end
+  vim.list_extend(args, { "new-session", "-d", "-P", "-F", "#{session_id}" })
+  if size and type(size.width) == "number" and size.width > 0 and type(size.height) == "number" and size.height > 0 then
+    vim.list_extend(args, { "-x", tostring(math.floor(size.width)), "-y", tostring(math.floor(size.height)) })
+  end
   if type(cwd) == "string" and cwd ~= "" then
     vim.list_extend(args, { "-c", cwd })
   end
   vim.list_extend(args, { "-s", session_id })
-  local quiet = self:quiet_server_args()
-  if #quiet > 0 then
-    args[#args + 1] = ";"
-    vim.list_extend(args, quiet)
-  end
   self:run(args, function(ok, stdout, stderr)
     callback(ok, (stdout or ""):gsub("%s+$", ""), stderr ~= "" and stderr or stdout)
   end)

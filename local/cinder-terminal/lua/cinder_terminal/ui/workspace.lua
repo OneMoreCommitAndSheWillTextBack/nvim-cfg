@@ -1,6 +1,4 @@
----Workspace lifecycle: the two real windows (the cinder-ui float and the
----terminal pane), their autocmds and timers, and the open/close/focus moves
----between the sidebar cards and the pane.
+---One terminal pane, either inside the floating manager or in a native split.
 local layout = require("cinder_terminal.layout")
 local ui = require("cinder_ui")
 local util = require("cinder_terminal.ui.util")
@@ -27,7 +25,8 @@ function M.initial_state(opts)
     provider_by_name = {},
     state = {
       opened = false,
-      focus = "items",
+      layout = "float",
+      focus = "terminal",
       card_focus = "items",
       containers = {},
       items = {},
@@ -46,8 +45,10 @@ function M.initial_state(opts)
       attach_generation = 0,
       attach_timer = nil,
       attached_item_id = nil,
+      displayed_item_id = nil,
       attach_force = false,
-      terminal_insert = false,
+      terminal_insert = true,
+      saved_view = nil,
       escape_at = nil,
       shutting_down = false,
       pending_item = nil,
@@ -90,7 +91,8 @@ function M:highlights()
 end
 
 function M:is_open()
-  return self.state.opened and valid_win(self.state.win.app) and valid_win(self.state.win.terminal)
+  local state = self.state
+  return state.opened and valid_win(state.win.terminal) and (state.layout == "right" or valid_win(state.win.app))
 end
 
 function M:dimensions()
@@ -103,6 +105,32 @@ function M:dimensions()
     left_ratio = self.opts.left_ratio,
     container_rows = #self.state.containers,
   })
+end
+
+---Exact inner cell dimensions of the right-hand terminal pane. Spawning a
+---terminal job inside an undisplayed scratch buffer otherwise makes Neovim
+---initialize the PTY to `vim.o.columns x 5`, crushing full-screen TUIs before
+---the buffer is attached to `state.win.terminal`.
+---@return { width: number, height: number }
+function M:pane_size()
+  local state = self.state
+  local win = state.win.terminal
+  if valid_win(win) then
+    local w, h = api.nvim_win_get_width(win), api.nvim_win_get_height(win)
+    if w > 1 and h > 1 then
+      return { width = w, height = h }
+    end
+  end
+  local placement = state.app and state.app:placement("terminal") or nil
+  local inner = placement and placement.inner or nil
+  if inner and inner.width >= 1 and inner.height >= 1 then
+    return { width = inner.width, height = inner.height }
+  end
+  local d = state.metrics or self:dimensions()
+  return {
+    width = math.max(1, (d.terminal_width or 60) - util.CARD_BORDER),
+    height = math.max(1, (d.body_height or 20) - util.CARD_BORDER),
+  }
 end
 
 ---@param win number
@@ -156,7 +184,7 @@ function M:apply_window_options()
   end
 end
 
-function M:create_windows()
+local function open_float(self)
   local state = self.state
   local d = self:dimensions()
   state.metrics = d
@@ -175,7 +203,6 @@ function M:create_windows()
   state.win.app = state.app.win
   state.buf.app = state.app.buf
 
-  state.buf.hint = scratch("cinder_terminal_terminal", "hide")
   state.win.terminal = api.nvim_open_win(state.buf.hint, false, {
     relative = "win",
     win = state.win.app,
@@ -187,13 +214,29 @@ function M:create_windows()
     border = "none",
     zindex = 45,
   })
-  self:apply_window_options()
   self:sync_terminal_window()
+end
+
+function M:create_windows()
+  local state = self.state
+  state.buf.hint = scratch("cinder_terminal_terminal", "hide")
+  if state.layout == "right" then
+    state.win.terminal = api.nvim_open_win(state.buf.hint, false, {
+      split = "right",
+      win = -1,
+      width = math.max(1, math.floor(vim.o.columns * (self.opts.sidebar_width or 0.4))),
+      style = "minimal",
+    })
+    vim.wo[state.win.terminal].winfixwidth = true
+  else
+    open_float(self)
+  end
+  self:apply_window_options()
   self:map_buffers()
 end
 
 function M:reflow()
-  if not self:is_open() then
+  if not self:is_open() or not self.state.app then
     return
   end
   local state = self.state
@@ -231,15 +274,16 @@ function M:setup_autocmds()
       -- Track the pane's own mode, not the focus: the title has to keep
       -- saying `normal` after the cursor moves back to a list.
       local win = state.win.terminal
-      if valid_win(win) and api.nvim_get_current_win() == win then
-        local mode = api.nvim_get_mode().mode
-        local was_insert = state.terminal_insert
-        state.terminal_insert = mode == "t"
-        if was_insert and mode ~= "t" and state.focus == "terminal" then
-          self:enter_scrollback()
-        elseif mode == "t" and state.scrollback_buf and api.nvim_win_get_buf(win) == state.scrollback_buf then
-          self:exit_scrollback({ insert = true })
-        end
+      if api.nvim_get_current_win() ~= win or vim.bo.buftype ~= "terminal" then
+        return
+      end
+      local mode = api.nvim_get_mode().mode
+      local was_insert = state.terminal_insert
+      state.terminal_insert = mode == "t"
+      if was_insert and mode ~= "t" and state.focus == "terminal" then
+        self:enter_scrollback()
+      elseif mode == "t" and api.nvim_win_get_buf(win) == state.scrollback_buf then
+        self:exit_scrollback({ insert = true })
       end
       -- The terminal card title carries the mode and the hint row swaps
       -- between insert and normal keys, so both have to follow the mode.
@@ -287,6 +331,10 @@ function M:setup_autocmds()
       end
       if win ~= state.win.app and win ~= state.win.terminal then
         return
+      end
+      -- :q removes the window before the scheduled cleanup can inspect it.
+      if win == state.win.terminal then
+        self:save_terminal_view()
       end
       vim.schedule(function()
         if state.opened and not self:is_open() then
@@ -336,24 +384,35 @@ function M:prepare_providers()
   end
 end
 
-function M:open()
+---@param layout? "float"|"right"
+---@param focus? "containers"|"items"|"terminal" Explicit terminal focus requests typing.
+function M:open(layout, focus)
   local state = self.state
-  if self:is_open() then
-    self:set_focus(state.focus == "terminal" and "terminal" or state.card_focus, { insert = state.focus == "terminal" })
-    return
+  layout = layout or state.layout
+  if state.opened and (layout ~= state.layout or not self:is_open()) then
+    self:close()
   end
-  state.opened = true
-  state.message = nil
-  state.attached_item_id = nil
-  self:create_windows()
-  self:setup_autocmds()
-  self:start_timer()
-  self:prepare_providers()
-  self:refresh()
-  -- Open on the terminal when there is something to type into, otherwise land
-  -- on the items panel so `n` creates the first one.
-  local target = self:selected_item() and "terminal" or "items"
-  self:set_focus(target, { insert = target == "terminal" })
+  if not state.opened then
+    state.layout = layout
+    state.message = nil
+    -- nil means the empty-list hint is already displayed. A new window
+    -- needs its first attach even when there are no terminals.
+    state.attached_item_id = false
+    self:create_windows()
+    state.opened = true
+    self:setup_autocmds()
+    self:start_timer()
+    self:prepare_providers()
+    self:refresh()
+  end
+  -- Focus and typing intent survive hiding. A split only contains the pane.
+  local target = focus or state.focus
+  if layout == "right" then
+    target = "terminal"
+  elseif not focus and target == "terminal" and not state.refreshing and not self:selected_item() then
+    target = "items"
+  end
+  self:set_focus(target, { insert = focus == "terminal" or state.terminal_insert })
 end
 
 function M:close()
@@ -361,7 +420,9 @@ function M:close()
   if not state.opened then
     return
   end
+  self:save_terminal_view()
   state.opened = false
+  state.escape_at = nil
   -- A provider that raised midway through a poll, or a poll that outlived the
   -- workspace, must not leave the door bolted: every later refresh would only
   -- queue itself behind a chain that is never going to finish.
@@ -374,8 +435,14 @@ function M:close()
     pcall(state.attach_timer.close, state.attach_timer)
     state.attach_timer = nil
   end
-  pcall(vim.cmd.stopinsert)
-  self:clear_scrollback()
+  if api.nvim_get_current_win() == state.win.terminal then
+    pcall(vim.cmd.stopinsert)
+  end
+  -- After :only the sidebar may be the last split. Leave an editor window
+  -- behind instead of losing track of a terminal Neovim cannot close.
+  if state.layout == "right" and valid_win(state.win.terminal) and vim.fn.winlayout()[2] == state.win.terminal then
+    api.nvim_open_win(api.nvim_create_buf(true, false), false, { split = "left", win = -1 })
+  end
   for _, win in pairs({ state.win.terminal, state.win.help }) do
     if valid_win(win) then
       pcall(api.nvim_win_close, win, true)
@@ -394,11 +461,12 @@ function M:close()
   state.metrics = nil
 end
 
-function M:toggle()
-  if self:is_open() then
+---@param layout? "float"|"right"
+function M:toggle(layout)
+  if self:is_open() and (not layout or layout == self.state.layout) then
     self:close()
   else
-    self:open()
+    self:open(layout)
   end
 end
 
@@ -434,6 +502,10 @@ function M:set_focus(kind, opts)
   opts = opts or {}
   local state = self.state
   if not self:is_open() then
+    return
+  end
+  if kind ~= "terminal" and state.layout == "right" then
+    self:open("float", kind)
     return
   end
   local win = kind == "terminal" and state.win.terminal or state.win.app

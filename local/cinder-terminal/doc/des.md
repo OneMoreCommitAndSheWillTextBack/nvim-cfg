@@ -26,6 +26,10 @@ D  build-01               ← 以后扩展 docker
 
 ## 2. 面板与焦点
 
+`<leader>tv` 把选中终端放到编辑区右侧的原生分屏，`<leader>ft` 切到下图的
+浮窗管理器，重复按各自的键可隐藏。分屏只显示终端，普通模式下用 `<C-w>h` /
+`<C-w>l` 在代码和输出之间切换。`<C-b>` 或普通模式下的 `<Tab>` 返回浮窗列表。
+
 ```text
 cinder-ui app（唯一的外浮窗，zindex 40；外边框由 App 画）
 └── root card（column）
@@ -90,11 +94,13 @@ Node 的字段见 `lua/cinder_terminal/providers/init.lua`。keymap、help 行�
 
 ## 5. tmux：私有无栏守护与双 Buffer 滚屏接力
 
-- 默认使用插件专属的隔离守护进程 `tmux -L cinder -f /dev/null`（`socket_name = "cinder"`，
-  `status = false`），不读取 `~/.tmux.conf`，也不继承外部 `$TMUX`。每次建会话或
-  attach 前原子下发 `status off`、`escape-time 0`、`history-limit 50000`，彻底去掉
-  底部状态栏，且与外层可能包裹 Neovim 的保活会话零交集（`socket_name = false`
-  可切回继承外部 `$TMUX` 的共享模式）。
+- 默认使用插件专属的隔离守护进程 `tmux -u -L cinder -f /dev/null`（`socket_name = "cinder"`，
+  `status = false`），不读取 `~/.tmux.conf`，也不继承外部 `$TMUX`。每次建会话前（通过
+  `start-server` 前置）或 attach 前原子下发 `status off`、`escape-time 0`、
+  `history-limit 50000`、跨机器探测的 `default-terminal`（`tmux-256color` →
+  `screen-256color` → `screen`）、`Tc`/`RGB` 真彩色透传、`COLORTERM=truecolor` 以及
+  `window-size latest`（私有守护下不加 `-f ignore-size`，实时跟随右栏缩放；`socket_name = false`
+  切回共享外部 `$TMUX` 时自动保留 `ignore-size`）。
 - 插件在 Neovim 里只保留一个 `tmux attach` 进程，打字态（`t`）下右栏直接复用它。
 - **双 Buffer 历史接力**：`tmux attach` 运行在备用屏（Alternate Screen）上，
   Neovim 的 live buffer 只有一屏高。因此在终端面板从 `t` 退回 normal mode（`nt`）
@@ -119,7 +125,9 @@ Node 的字段见 `lua/cinder_terminal/providers/init.lua`。keymap、help 行�
 
 ## 6. 生命周期
 
-- 隐藏工作区：只关窗口，pty job 与 tmux client 都活着。
+- `<C-/>` 隐藏或恢复上次布局。在同一次 Neovim 会话里保留终端选择和面板焦点；
+  输入时隐藏就回到输入，查看历史时隐藏就恢复光标和滚动位置。tmux 的历史画面
+  在阅读期间保持不变，按 `i` 恢复实时输出。隐藏不会停止 pty job 或 tmux client。
 - `local` 会话：`bufhidden = hide`，job 存活；退出 Neovim 随之结束。
 - tmux 会话：所有权在 tmux server，Neovim 只是客户端。
 - 轮询只发生在工作区可见且 tmux provider 可用时（默认 1500ms）；pty 的变化
@@ -280,7 +288,7 @@ CinderTerminal.Help / Mark / Detail / Error
 
 ## 8. 有意不做的事
 
-- **pane 不进侧栏**：右栏里的窗口/终端切换由 `<C-b>` 回列表再按数字完成，
+- **不在终端内另设切换键**：右栏里的窗口/终端切换由 `<C-b>` 回列表再按数字完成，
   不另做一套 pane 内快捷键，也不把 tmux 前缀让回给 tmux。
 - **不做 `preview` 模式**：合并前 `tmux-manager` 的 `capture-pane` 只读预览
   没有迁移过来；如果以后需要，可以作为 `providers.tmux.mode = "preview"`

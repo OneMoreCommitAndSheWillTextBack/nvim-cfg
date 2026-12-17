@@ -16,11 +16,17 @@ local valid_win = util.valid_win
 local ESCAPE_WINDOW_MS = 300
 local ATTACH_DEBOUNCE = 60
 
----Strip ANSI CSI/OSC sequences to measure the visible width of a captured line.
+---Strip ANSI CSI/OSC/DCS/APC/charset sequences to measure the visible width of a captured line.
 ---@param text string
 ---@return string
 local function strip_ansi(text)
-  return (text:gsub("\27%].-\7", ""):gsub("\27%].-\27\\", ""):gsub("\27%[[0-9;:?]*[A-Za-z]", ""))
+  return (
+    text
+      :gsub("\27%].-\7", "")
+      :gsub("\27[%][_P^].-\27\\", "")
+      :gsub("\27%[[0-9;:?]*[ -/]*[@-~]", "")
+      :gsub("\27[()][0-9A-Za-z]", "")
+  )
 end
 
 ---0-based byte offset corresponding to a 0-based display column on `text`.
@@ -126,6 +132,22 @@ function M:terminal_escape()
   self:send_to_job("\27")
 end
 
+---Only the currently displayed terminal owns a view. In particular the tmux
+---client buffer is shared by many windows, so its buffer number alone is not
+---an identity. Keep the one frozen history buffer while the pane is hidden.
+function M:save_terminal_view()
+  local state = self.state
+  if not self:pane_normal_mode() then
+    return
+  end
+  local win = state.win.terminal
+  state.saved_view = {
+    item = state.displayed_item_id,
+    buf = api.nvim_win_get_buf(win),
+    view = api.nvim_win_call(win, vim.fn.winsaveview),
+  }
+end
+
 ---Delete any temporary scrollback snapshot buffer and forget its pairing.
 function M:clear_scrollback()
   local state = self.state
@@ -179,8 +201,16 @@ function M:enter_scrollback()
     api.nvim_win_set_buf(win, sbuf)
     vim.wo[win].winfixbuf = true
 
+    local initializing = true
+    local ack = false
     local chan = api.nvim_open_term(sbuf, {
       on_input = function(_, _, _, data)
+        if initializing then
+          if type(data) == "string" and data:find("\27%[0n") then
+            ack = true
+          end
+          return
+        end
         if data and data ~= "" and valid_buf(live_buf) then
           local live_chan = vim.bo[live_buf].channel
           if live_chan and live_chan > 0 then
@@ -210,11 +240,28 @@ function M:enter_scrollback()
       end
     end
 
-    api.nvim_chan_send(chan, table.concat(lines, "\r\n"))
+    -- Append SGR reset + DSR (`\27[5n`) sentinel: libvterm replies `\27[0n` to
+    -- `on_input` once the entire payload is parsed, and `terminal.c`'s 10ms
+    -- refresh timer increments `changedtick` as soon as cells flush into `sbuf`
+    -- (even when `#lines <= win_h`).
+    local tick0 = api.nvim_buf_get_changedtick(sbuf)
     local expected = #lines
-    vim.wait(150, function()
-      return api.nvim_buf_line_count(sbuf) >= expected
-    end, 1)
+    local target_lines = math.min(expected, vim.bo[sbuf].scrollback)
+    local has_nonblank = false
+    for _, l in ipairs(lines) do
+      if l ~= "" then
+        has_nonblank = true
+        break
+      end
+    end
+    api.nvim_chan_send(chan, table.concat(lines, "\r\n") .. "\27[0m\27[5n")
+    vim.wait(has_nonblank and 400 or 30, function()
+      if not ack then
+        return false
+      end
+      return api.nvim_buf_get_changedtick(sbuf) > tick0 and api.nvim_buf_line_count(sbuf) >= target_lines
+    end, 2)
+    initializing = false
 
     state.scrollback_buf = sbuf
     state.live_buf = live_buf
@@ -223,9 +270,10 @@ function M:enter_scrollback()
 
     local total = api.nvim_buf_line_count(sbuf)
     local win_h = api.nvim_win_get_height(win)
-    local final_screen_top = math.max(1, total - pane_h + 1)
-    local topline = math.max(1, total - win_h + 1)
-    local lnum = math.max(1, math.min(total, final_screen_top + (captured.cursor_y or 0)))
+    local written = (total > win_h) and total or math.min(total, expected)
+    local final_screen_top = math.max(1, written - pane_h + 1)
+    local topline = math.max(1, written - win_h + 1)
+    local lnum = math.max(1, math.min(written, final_screen_top + (captured.cursor_y or 0)))
     local rendered = api.nvim_buf_get_lines(sbuf, lnum - 1, lnum, false)[1] or ""
     local col = byte_col_at_display_col(rendered, cursor_x)
     api.nvim_win_call(win, function()
@@ -274,8 +322,13 @@ function M:set_terminal_buffer(buf, title)
   if not valid_win(win) then
     return
   end
-  if buf ~= state.scrollback_buf then
-    self:clear_scrollback()
+  local saved = state.saved_view
+  state.saved_view = nil
+  if state.terminal_insert or (saved and saved.item ~= state.attached_item_id) then
+    saved = nil
+  end
+  if saved and saved.buf == state.scrollback_buf and state.live_buf == buf and valid_buf(saved.buf) then
+    buf = saved.buf
   end
   state.terminal_title = title or ""
   local previous = api.nvim_win_get_buf(win)
@@ -285,6 +338,15 @@ function M:set_terminal_buffer(buf, title)
     pcall(api.nvim_win_set_buf, win, buf)
   end
   vim.wo[win].winfixbuf = true
+  state.displayed_item_id = state.attached_item_id
+  if buf ~= state.scrollback_buf then
+    self:clear_scrollback()
+  end
+  if saved and saved.buf == buf then
+    api.nvim_win_call(win, function()
+      vim.fn.winrestview(saved.view)
+    end)
+  end
   -- `show()` is asynchronous, so the pane can receive its first real terminal
   -- after `set_focus` already decided to type into it. Without this the pane
   -- would settle in normal mode and the first keystrokes would be commands
@@ -293,6 +355,7 @@ function M:set_terminal_buffer(buf, title)
   if
     not had_terminal
     and state.focus == "terminal"
+    and api.nvim_get_current_win() == win
     and state.terminal_insert
     and valid_buf(buf)
     and vim.bo[buf].buftype == "terminal"
@@ -339,7 +402,7 @@ end
 ---Force the next render to re-show the selected terminal. Called after the
 ---embedded tmux client exits.
 function M:invalidate_terminal()
-  self:clear_scrollback()
+  self:exit_scrollback()
   self.state.attached_item_id = nil
   self.state.attach_generation = self.state.attach_generation + 1
   self:schedule_attach()
@@ -406,7 +469,8 @@ function M:attach_selected()
 
   state.attached_item_id = node and node.id or nil
   if not node then
-    self:show_hint({ "", "  select a terminal with l" })
+    local hint = state.layout == "right" and "  No terminal. Press Tab for the list." or "  select a terminal with l"
+    self:show_hint({ "", hint })
     return
   end
 

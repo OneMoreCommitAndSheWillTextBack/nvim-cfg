@@ -134,9 +134,9 @@ function M:ensure_selection()
     state.selected_item_id = self:preferred_item_id(state.items, state.memory[state.selected_container_id])
   end
 
-  -- While the terminal has focus tmux is the source of truth for which window
-  -- is on screen, so the item selection follows the active window.
-  if state.focus == "terminal" then
+  -- Follow the live client only while typing. A poll must not displace a
+  -- scrollback view or undo a selection that has not attached yet.
+  if state.focus == "terminal" and state.terminal_insert and state.attached_item_id == state.selected_item_id then
     for _, item in ipairs(state.items) do
       if item.active then
         state.selected_item_id = item.id

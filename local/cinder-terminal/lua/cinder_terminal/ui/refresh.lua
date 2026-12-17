@@ -26,8 +26,13 @@ function M:refresh()
   state.refreshing = true
 
   local providers = self.providers
+  local win = state.win.terminal
   local index, results = 1, {}
   local function step()
+    -- A poll from a previous layout must not overwrite a newer selection.
+    if win ~= state.win.terminal then
+      return
+    end
     local provider = providers[index]
     if not provider then
       state.refreshing = false
@@ -115,6 +120,11 @@ function M:apply_snapshot(results)
 
   self:ensure_selection()
 
+  -- A provider may finish after open() has already focused the pane.
+  if not state.selected_item_id and state.app and state.focus == "terminal"
+    and vim.api.nvim_get_current_win() == state.win.terminal then
+    self:set_focus("items")
+  end
   if state.attached_item_id then
     local alive = false
     for _, node in ipairs(state.items) do

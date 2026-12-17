@@ -14,7 +14,7 @@ Modular, multi-machine portable Neovim IDE built on **LazyVim** (Neovim `>= 0.11
 │   └── icons-font.py            # Pure-Python stdlib WOFF/TTF PUA font builder
 ├── local/                       # Self-contained local plugins (with standalone tests)
 │   ├── cinder-ui/               # Declarative card-based floating TUI library
-│   ├── cinder-terminal/         # Floating terminal & embedded tmux manager
+│   ├── cinder-terminal/         # Floating or docked terminal & embedded tmux manager
 │   ├── cinder-workspace/        # Symlink multi-repo workspace aggregator
 │   └── cinder-icons/            # Open-source icon downloader & Mason-style manager
 └── lua/
@@ -69,7 +69,8 @@ Copy `lua/config/local.lua.example` to `lua/config/local.lua` (ignored by Git) t
 | Key / Command | Action |
 | :--- | :--- |
 | `<leader>uI` / `:CinderIcons` | Open **Mason-style Icon Pack & Palette Manager** (`<CR>` apply, `i` cache, `I` cache+TTF, `y` copy Ghostty config) |
-| `<C-/>` / `<leader>ft` | Toggle `cinder-terminal` floating workspace (`<leader>tm` for tmux sessions) |
+| `<C-/>` | Hide or resume `cinder-terminal` in its last layout, including the scrollback position |
+| `<leader>tv` / `<leader>ft` | Show the selected terminal beside the editor / in the floating manager; repeat to hide (`<leader>tm` for tmux sessions) |
 | `<leader>Wo` / `:CinderWorkspace list` / dashboard `w` | Open the **Workspace Manager** (`<CR>` open, `n` new, `a` attach, `x` detach, `D` delete); `<leader>Wa` attaches the CWD to the current workspace |
 | `<leader>e` / `<leader>ff` / `<leader>sg` | Workspace-aware Explorer, Find Files & Live Grep (`follow = true` traverses workspace symlinks automatically) |
 | `<leader>cL` / `<leader>cV` | Run Verilator `make lint` asynchronously into Trouble/Quickfix (`<leader>cL`) or interactive terminal (`<leader>cV`) |

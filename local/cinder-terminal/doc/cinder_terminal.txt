@@ -1,4 +1,4 @@
-*cinder_terminal.txt*  One floating workspace for every terminal
+*cinder_terminal.txt*  One workspace for every terminal
 
 ==============================================================================
 CONTENTS                                                     *cinder-terminal*
@@ -15,8 +15,11 @@ CONTENTS                                                     *cinder-terminal*
 ==============================================================================
 INTRODUCTION                                     *cinder-terminal-introduction*
 
-cinder-terminal.nvim owns one floating workspace made of three cards and a
-contextual key hint row:
+Show the selected terminal in a right split with `:CinderTerminalSidebar` or
+in the floating manager with `:CinderTerminalFloat`. These layouts share the
+same job. In the split, leave typing with <C-\>, then use <C-w>h and <C-w>l
+to move between the editor and terminal. <C-b> or normal-mode <Tab> opens
+the floating list. The floating manager has three cards and a key hint row:
 
 >
     ╭─Containers──────────────╮╭─[insert]─Terminal──────────────╮
@@ -228,6 +231,7 @@ SETUP                                                  *cinder-terminal-setup*
     width             floating width ratio. Defaults to 0.88.
     height            floating height ratio. Defaults to 0.86.
     left_ratio        width ratio of the left column. Defaults to 0.30.
+    sidebar_width     right split width as a fraction of the editor. Default 0.4.
     border            border style passed to |nvim_open_win()|. Defaults to
                       "rounded".
     refresh_interval  tmux poll interval in milliseconds. Defaults to 1500;
@@ -283,11 +287,15 @@ The module returned by `require("cinder_terminal")` exposes:
     `setup(opts?)` initializes the plugin once and returns the module.
 
                                                             *cinder_terminal.toggle()*
-    Show the workspace (focusing the terminal when one is selected, otherwise
-    the items panel), or hide it when visible.
+    `toggle()` hides or resumes the last layout. In this Neovim session the
+    selection, focused panel and pane mode are remembered. Reading resumes at
+    the saved cursor and viewport; a tmux history snapshot stays frozen until
+    you type again or change terminals. `toggle("right")` and `toggle("float")`
+    switch to that layout or hide it if already visible.
 
                                                             *cinder_terminal.open()*
     Open the workspace. An optional directory creates a local session there.
+    `open("right")` opens the terminal in a native right split.
 
                                                             *cinder_terminal.open_tmux()*
     Open the workspace with the tmux containers selected.
@@ -402,7 +410,9 @@ immediately when it matches the current colorscheme.
 ==============================================================================
 COMMANDS                                               *cinder-terminal-commands*
 
-    :CinderTerminalToggle       toggle the workspace
+    :CinderTerminalToggle       hide or resume the last layout
+    :CinderTerminalSidebar      switch to the right split or hide it
+    :CinderTerminalFloat        switch to the floating manager or hide it
     :CinderTerminalFocus        focus the terminal panel
     :CinderTerminalFocusSidebar focus the items panel
     :CinderTerminalSelect       focus the containers panel

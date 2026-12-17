@@ -274,9 +274,12 @@ function M:create(cwd)
     -- id, so the one unguarded step of this function is the call itself: the
     -- session has to survive as a failed row, never as an uncaught error and
     -- never as a session that looks alive with no process behind it.
+    local size = type(self.opts.pane_size) == "function" and self.opts.pane_size() or nil
     local ok, result = pcall(fn.jobstart, self:command(), {
       term = true,
       cwd = cwd,
+      width = size and size.width or nil,
+      height = size and size.height or nil,
       on_exit = function(_, code)
         local status = tonumber(code) or 0
         session.status = status == 0 and "done" or ("exit " .. status)

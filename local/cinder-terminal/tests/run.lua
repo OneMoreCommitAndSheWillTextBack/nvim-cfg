@@ -518,6 +518,40 @@ run_case("restarting the displayed terminal keeps the workspace open", function(
   local_provider:close()
 end)
 
+run_case("the right split uses the selected shell, even before the previous attach completes", function()
+  local workspace, provider = make_workspace()
+  local first = provider:create(vim.fn.getcwd())
+  local second = provider:create(vim.fn.getcwd())
+  workspace:refresh()
+  workspace:select_item(provider:node_id(first))
+  workspace:toggle("right")
+  local split = workspace.state.win.terminal
+  truthy(wait_for(1000, function()
+    return api.nvim_win_get_buf(split) == first.buf
+  end), "the selected shell wins over the previously active one")
+  eq(api.nvim_win_get_config(split).relative, "", "the terminal is a native split")
+  eq(vim.fn.winlayout()[2][2][2], split, "the terminal is on the right of the editor")
+  eq(#provider.pty:list(), 2, "switching layouts did not start a shell")
+  workspace:action_cycle()
+  eq(workspace.state.focus, "items", "Tab returns from the split to the list")
+  eq(api.nvim_get_current_win(), workspace.state.win.app, "the manager has focus")
+  workspace:set_focus("containers")
+  workspace:close()
+  workspace:open()
+  eq(workspace.state.focus, "containers", "hiding preserves the active card")
+  eq(workspace:selected_item().id, provider:node_id(first), "the selection survives a quick hide and reopen")
+  workspace:close()
+  provider:destroy(first)
+  workspace:toggle("right")
+  truthy(wait_for(1000, function()
+    return api.nvim_win_get_buf(workspace.state.win.terminal) == second.buf
+  end), "a missing shell falls back to the survivor")
+  workspace:toggle("right")
+  eq(workspace:is_open(), false, "toggling the same layout hides the split")
+  truthy(provider.pty:is_running(second), "the selected shell is still running")
+  provider:close()
+end)
+
 run_case("closing a workspace window hides the workspace", function()
   local workspace, local_provider = make_workspace()
   api.nvim_win_close(workspace.state.win.app, true)
@@ -1826,10 +1860,25 @@ run_case("a dedicated tmux socket hides the status bar and ignores outer host lo
   eq(provider.host_pane_id, nil, "does not lock %0 on the isolated server")
 
   local attach = table.concat(provider.tmux:attach_command("$0"), " ")
-  truthy(attach:find("-L cinder", 1, true) ~= nil, "attaches to the cinder socket")
+  truthy(attach:find("-u -L cinder", 1, true) ~= nil, "enables UTF-8 and attaches to the cinder socket")
   truthy(attach:find("-f /dev/null", 1, true) ~= nil, "starts with a clean config")
   truthy(attach:find("set-option -g status off", 1, true) ~= nil, "turns off the global status bar")
   truthy(attach:find("set-option -t $0 status off", 1, true) ~= nil, "turns off the session status bar")
+  truthy(attach:find("default-terminal", 1, true) ~= nil, "upgrades default-terminal off legacy 16-color screen")
+  truthy(attach:find("terminal-overrides", 1, true) ~= nil, "enables 24-bit Tc truecolor passthrough")
+  truthy(attach:find("ignore-size", 1, true) == nil, "isolated socket tracks embedded client resizes")
+
+  local shared = TmuxProvider.new({})
+  local shared_attach = table.concat(shared.tmux:attach_command("$0"), " ")
+  truthy(shared_attach:find("-f ignore-size", 1, true) ~= nil, "shared outer server preserves ignore-size")
+
+  -- Portable terminfo probe: Linux (`t/`), macOS hex (`74/`), and bare fallback.
+  local tmp_ti = vim.fn.tempname()
+  vim.fn.mkdir(tmp_ti .. "/74", "p")
+  vim.fn.writefile({ "" }, tmp_ti .. "/74/tmux-256color")
+  eq(Tmux.has_terminfo("tmux-256color", { tmp_ti }, false), true, "detects macOS hex-directory terminfo")
+  eq(Tmux.has_terminfo("tmux-256color", { tmp_ti .. "/missing" }, false), false, "degrades cleanly when terminfo is absent")
+  vim.fn.delete(tmp_ti, "rf")
 
   local parsed = Tmux.parse_captured_pane("__CINDER_PANE__\t0\t8\t2\t80\t24\t37\n\27[32mline-1\27[0m\nline-2\nprompt>\n")
   truthy(parsed ~= nil, "parses combined display-message + capture-pane output")
@@ -1838,7 +1887,15 @@ run_case("a dedicated tmux socket hides the status bar and ignores outer host lo
   eq(parsed.cursor_y, 2, "reads cursor_y")
   eq(parsed.pane_height, 24, "reads pane_height")
   eq(parsed.history_size, 37, "reads history_size")
+  eq(parsed.mouse_any, false, "defaults optional mouse flag cleanly")
+  eq(parsed.cursor_visible, true, "defaults optional cursor visibility cleanly")
   eq(#parsed.lines, 3, "splits captured lines without trailing empty line")
+
+  local parsed_tui =
+    Tmux.parse_captured_pane("__CINDER_PANE__\t0\t0\t0\t85\t31\t0\t1\t1\t0\nstatus\n")
+  eq(parsed_tui.mouse_any, true, "reads mouse_any_flag")
+  eq(parsed_tui.keypad_cursor, true, "reads keypad_cursor_flag")
+  eq(parsed_tui.cursor_visible, false, "reads hidden cursor_flag")
 
   vim.env.TMUX, vim.env.TMUX_PANE = prev_tmux, prev_pane
 end)
@@ -1949,6 +2006,40 @@ run_case("leaving typing mode swaps a scrollback snapshot in and restores the li
   api.nvim_get_mode = real_mode
   eq(api.nvim_win_get_buf(workspace.state.win.terminal), live_buf, "alternate-screen programs stay on the live buffer")
   eq(workspace.state.scrollback_buf, nil, "no snapshot buffer is created for alternate screen")
+
+  -- Zero-history normal-screen TUI (e.g. freshly started `omp` where `#lines <= win_h`)
+  -- must still wait for libvterm DSR flush before reading the cursor row.
+  alternate = false
+  local short_lines = {}
+  for i = 1, 8 do
+    short_lines[i] = ("omp-line-%d"):format(i)
+  end
+  short_lines[8] = "\27[38;2;249;204;108m╰─\27[0m 用which吧"
+  history = short_lines
+  mock_provider.capture_scrollback = function()
+    return {
+      alternate_on = false,
+      cursor_x = 3,
+      cursor_y = 7,
+      pane_width = 80,
+      pane_height = 8,
+      history_size = 0,
+      lines = history,
+    }
+  end
+  workspace.state.terminal_insert = true
+  api.nvim_get_mode = function()
+    return { mode = "nt" }
+  end
+  api.nvim_exec_autocmds("ModeChanged", {})
+  api.nvim_get_mode = real_mode
+
+  local short_sbuf = workspace.state.scrollback_buf
+  truthy(short_sbuf ~= nil and api.nvim_buf_is_valid(short_sbuf), "zero-history snapshot buffer was created")
+  eq(api.nvim_buf_get_lines(short_sbuf, 0, 1, false)[1], "omp-line-1", "flushed line 1 before winrestview")
+  eq(api.nvim_buf_get_lines(short_sbuf, 7, 8, false)[1], "╰─ 用which吧", "flushed CJK prompt line with ANSI stripped")
+  local cur = api.nvim_win_get_cursor(workspace.state.win.terminal)
+  eq(cur[2], #"╰─ ", "aligned byte column after wide box-drawing prompt")
 
   workspace:close()
   if api.nvim_buf_is_valid(live_buf) then

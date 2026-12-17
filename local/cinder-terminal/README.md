@@ -1,6 +1,6 @@
 # cinder-terminal.nvim
 
-One floating workspace for every terminal you own. A containers card on top
+One workspace for every terminal you own. In the floating manager: a containers card on top
 left, the terminals of the selected container in the card below it, and the
 terminal card on the right — the layout lazygit uses. The chrome is drawn with
 the card library in `local/cinder-ui` (no snacks.nvim dependency): the whole
@@ -36,6 +36,21 @@ browsed, but attaching to it or killing it is refused so the embedded client
 cannot resize or kill the pane Neovim runs in.
 
 Adding a backend later (docker, ssh) means adding a provider, not a panel.
+
+## Reading beside your code
+
+Use `:CinderTerminalSidebar` to move the selected terminal into a native right
+split, not a second shell. Use `<C-\>` to leave typing, scroll or search, then
+`<C-w>h` to edit on the left and `<C-w>l` to return. `<C-b>` or normal-mode
+`<Tab>` brings back the floating list. `:CinderTerminalFloat` switches to the
+full manager. Repeating either layout command hides it.
+
+`:CinderTerminalToggle` resumes the last layout, selection and focused panel
+within this Neovim session. Hide while reading to keep the cursor and viewport;
+hide while typing to resume the live job. A tmux history view stays frozen
+until you type again (`i`) or switch terminals. `:CinderTerminalFocus` always
+returns to typing. In the bundled config these commands are `<C-/>` (resume),
+`<leader>tv` (right split), `<leader>ft` (float) and `<leader>fT` (type).
 
 ## Keymaps
 
@@ -124,7 +139,8 @@ returns a method table that `init.lua` merges into `CinderTerminal.UI`.
 
 ## Commands
 
-`:CinderTerminalToggle`, `:CinderTerminalFocus`, `:CinderTerminalFocusSidebar`,
+`:CinderTerminalToggle`, `:CinderTerminalSidebar`, `:CinderTerminalFloat`,
+`:CinderTerminalFocus`, `:CinderTerminalFocusSidebar`,
 `:CinderTerminalSelect`, `:CinderTerminalNew`, `:CinderTerminalTmux`,
 `:CinderTerminalRefresh`, `:CinderTerminalNext`, `:CinderTerminalPrev`,
 `:CinderTerminalClose`.

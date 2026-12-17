@@ -54,6 +54,8 @@ term.setup({{
   confirm = false,
   providers = {{ {providers} }},
 }})
+local editor = vim.api.nvim_get_current_win()
+vim.keymap.set({{ "n", "t" }}, "<C-_>", term.toggle)
 
 local function append(path, text)
   local f = io.open(path, "a")
@@ -85,6 +87,12 @@ vim.api.nvim_create_autocmd("TextYankPost", {{
 -- (every line of the cinderui buffer) and where the pane is scrolled.
 local function poll()
   local parts = {{}}
+  if not term.is_open() then
+    parts[#parts + 1] = "WORKSPACE hidden"
+  end
+  if vim.api.nvim_get_current_win() == editor then
+    parts[#parts + 1] = "EDITOR focused"
+  end
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
       local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -109,11 +117,14 @@ local function poll()
     local buf = vim.api.nvim_win_get_buf(win)
     if vim.bo[buf].buftype == "terminal" then
       parts[#parts + 1] = string.format(
-        "PANE mode=%s line=%d top=%d lines=%d",
+        "PANE mode=%s line=%d top=%d lines=%d col=%d buf=%d layout=%s",
         vim.api.nvim_get_mode().mode,
         vim.fn.line(".", win),
         vim.fn.line("w0", win),
-        vim.fn.line("$", win)
+        vim.fn.line("$", win),
+        vim.api.nvim_win_get_cursor(win)[2],
+        buf,
+        vim.api.nvim_win_get_config(win).relative == "" and "split" or "float"
       )
     end
   end
@@ -351,6 +362,17 @@ def check_modes(pane, report, drive, scrollback):
 
     report.step("while typing the hint row names keys the job keeps", typing_hint)
 
+    def resume_typing():
+        live = pane.pane()["buf"]
+        pane.send(b"\x1f")  # <C-/> (also <C-_>)
+        require(pane.wait_screen("WORKSPACE hidden"), "toggle did not hide the job")
+        pane.send(b"\x1f")
+        require(pane.wait_pane("mode", "t"), "toggle did not resume typing: %s" % pane.pane())
+        require(pane.pane()["buf"] == live, "reopening replaced the job")
+        return "same live buffer"
+
+    report.step("hiding while typing resumes the same job", resume_typing)
+
     def lone_escape():
         # 'timeoutlen' is 3000 here on purpose: if <Esc> were bound as part of
         # a two-key mapping, the job would not see this byte in time.
@@ -431,6 +453,39 @@ def check_modes(pane, report, drive, scrollback):
         return "%d lines yanked" % len(pane.yanks())
 
     report.step("normal mode yanks with native y", yank)
+
+    def compare():
+        pane.send("80Gzt7j$")
+        require(pane.wait_pane("line", "87"), "could not reach the middle of the history")
+        before = pane.pane()
+        require(before["top"] == "80" and before["col"] != "0", "not scrolled: %s" % before)
+
+        def same_view(layout):
+            require(pane.wait_pane("layout", layout), "expected %s: %s" % (layout, pane.pane()))
+            after = pane.pane()
+            require(after["mode"] in ("nt", "n"), "reading switched to typing: %s" % after)
+            for key in ("buf", "line", "col", "top"):
+                require(before[key] == after[key], "changed %s: %s -> %s" % (key, before, after))
+
+        pane.send(b"\x1f")
+        require(pane.wait_screen("WORKSPACE hidden"), "reading pane did not hide")
+        pane.send(b"\x1f")
+        same_view("float")
+        pane.send(":CinderTerminalSidebar\r")
+        same_view("split")
+        require(not pane.cards(), "the floating manager still covers the editor")
+        pane.send(b"\x17h")  # <C-w>h
+        require(pane.wait_screen("EDITOR focused"), "cannot move left to edit beside the terminal")
+        same_view("split")
+        pane.send(b"\x17l:q\r")
+        require(pane.wait_screen("WORKSPACE hidden"), ":q did not hide the split")
+        pane.send(b"\x1f")
+        same_view("split")
+        pane.send(":CinderTerminalFloat\r")
+        same_view("float")
+        return "line 87, same column and viewport through hide, split, :q and float"
+
+    report.step("compare scrollback beside the editor and return", compare)
 
     def scroll():
         pane.send("G")
@@ -514,6 +569,17 @@ def check_modes(pane, report, drive, scrollback):
         return "normal -> list"
 
     report.step("<C-b> also returns from normal mode", normal_back)
+
+    def resume_list():
+        pane.send("q")
+        require(pane.wait_screen("WORKSPACE hidden"), "q did not hide the list")
+        pane.send(b"\x1f")
+        require(pane.wait_screen("[h] containers"), "reopening lost the list focus")
+        pane.send("1")
+        require(pane.wait_pane("mode", "t"), "the list did not return to the job")
+        return "list -> hide -> list -> typing"
+
+    report.step("reopening keeps the selected list panel", resume_list)
 
 
 def tmux_server(workdir):
@@ -600,7 +666,21 @@ def tmux_phase(workdir):
                 timeout=5,
             ).strip()
             require(out == "off", "expected tmux status bar to be off, got %r" % out)
-            return "status=off"
+            term_out = subprocess.check_output(
+                [shutil.which("tmux"), "-L", SOCKET_NAME, "show-options", "-s", "-v", "default-terminal"],
+                env=env,
+                text=True,
+                timeout=5,
+            ).strip()
+            require("256color" in term_out, "expected 256color default-terminal, got %r" % term_out)
+            flags_out = subprocess.check_output(
+                [shutil.which("tmux"), "-L", SOCKET_NAME, "list-clients", "-F", "#{client_flags}"],
+                env=env,
+                text=True,
+                timeout=5,
+            ).strip()
+            require("ignore-size" not in flags_out, "expected dynamic client resize without ignore-size, got %r" % flags_out)
+            return "status=off term=%s" % term_out
 
         report.step("the embedded tmux server hides its bottom status bar", status_bar_hidden)
     finally:

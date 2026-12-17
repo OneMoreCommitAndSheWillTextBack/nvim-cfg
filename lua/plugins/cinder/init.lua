@@ -1,6 +1,6 @@
 -- Integration layer for the in-tree `local/cinder-*` suite:
 --   * `cinder-ui`        — card-based floating TUI library (lazy-loaded on demand)
---   * `cinder-terminal`  — floating terminal & tmux workspace (lazy-loaded on cmd/keys)
+--   * `cinder-terminal`  — terminal & tmux workspace (lazy-loaded on cmd/keys)
 --   * `cinder-workspace` — symlink multi-project workspace manager + Snacks picker bridge
 --                          and dashboard entry
 
@@ -30,6 +30,8 @@ return {
     dependencies = { "cinder-ui.nvim" },
     cmd = {
       "CinderTerminalToggle",
+      "CinderTerminalSidebar",
+      "CinderTerminalFloat",
       "CinderTerminalFocus",
       "CinderTerminalFocusSidebar",
       "CinderTerminalSelect",
@@ -43,7 +45,8 @@ return {
     keys = {
       { "<C-/>", function() terminal().toggle() end, mode = { "n", "t" }, desc = "Terminal Workspace" },
       { "<C-_>", function() terminal().toggle() end, mode = { "n", "t" }, desc = "which_key_ignore" },
-      { "<leader>ft", function() terminal().toggle() end, desc = "Terminal Workspace" },
+      { "<leader>ft", function() terminal().toggle("float") end, desc = "Floating Terminal Workspace" },
+      { "<leader>tv", function() terminal().toggle("right") end, desc = "Terminal Sidebar" },
       { "<leader>fT", function() terminal().focus() end, desc = "Focus Terminal Workspace" },
       { "<leader>ts", function() terminal().select() end, desc = "Select Terminal" },
       { "<leader>tf", function() terminal().open() end, desc = "New Terminal Session" },

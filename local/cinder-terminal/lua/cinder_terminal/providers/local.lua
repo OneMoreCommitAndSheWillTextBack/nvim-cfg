@@ -43,6 +43,11 @@ function M.new(opts)
         self.on_buffer(buf)
       end
     end,
+    pane_size = function()
+      if self.pane_size then
+        return self.pane_size()
+      end
+    end,
   })
   return self
 end
